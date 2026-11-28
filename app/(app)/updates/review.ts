@@ -24,8 +24,13 @@ export async function syncNow() {
   const { data: p } = await sb.from('profiles').select('org_id, roles(name)').eq('id', user.id).single()
   const role = (p?.roles as unknown as { name: string } | null)?.name
   if (!p || role === 'read_only') redirect('/inbox?error=' + encodeURIComponent('Your role cannot start a sync.'))
+  let msg: string
+  try {
   const res = await runSync('manual', p!.org_id)
-  const msg = res.map(r => r.ok ? `${r.kind}: ${r.created} new, ${r.changed} changed` : `${r.kind}: ${r.error}`).join(' | ')
+  msg = res.map(r => r.ok ? `${r.kind}: ${r.created} new, ${r.changed} changed` : `${r.kind}: ${r.error}`).join(' | ') || 'No sources enabled.'
+  } catch (e) {
+  msg = 'Sync failed: ' + (e instanceof Error ? e.message : String(e))
+  }
   revalidatePath('/inbox')
-  redirect('/inbox?synced=' + encodeURIComponent(msg || 'No sources enabled.'))
+  redirect('/inbox?synced=' + encodeURIComponent(msg))
 }
