@@ -8,7 +8,7 @@ export async function signIn(formData: FormData) {
   const { error } = await sb.auth.signInWithPassword({
     email: String(formData.get('email') ?? ''), password: String(formData.get('password') ?? ''),
   })
-  if (error) redirect('/login?error=' + encodeURIComponent('Sign-in failed. Check your email and password.'))
+  if (error) redirect('/login?error=' + encodeURIComponent('Sign-in failed: ' + error.message))
   redirect('/dashboard')
 }
 
