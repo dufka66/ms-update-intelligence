@@ -8,8 +8,12 @@ export async function signIn(formData: FormData) {
   const { error } = await sb.auth.signInWithPassword({
     email: String(formData.get('email') ?? ''), password: String(formData.get('password') ?? ''),
   })
-  if (error) redirect('/login?error=' + encodeURIComponent('Sign-in failed: ' + error.message))
-  redirect('/dashboard')
+ if (error) {
+   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '(missing)'
+   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '(missing)'
+   redirect('/login?error=' + encodeURIComponent(
+     `Sign-in failed: ${error.message} [url=${url}, key starts "${key.slice(0, 16)}", length ${key.length}]`))
+ }
 }
 
 export async function signInMicrosoft() {
