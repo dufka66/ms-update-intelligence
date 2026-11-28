@@ -13,7 +13,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <aside className="flex flex-col gap-1 bg-nav p-3 text-sm text-slate-300">
         <b className="px-2 py-3 text-white">Update Manager</b>
         <Link href="/dashboard" className="rounded bg-white/10 px-2 py-2 text-white">Dashboard</Link>
-        <span className="px-2 py-2 opacity-50">Updates (next)</span>
+        <Link href="/updates" className="rounded px-2 py-2 hover:bg-white/10">Updates</Link>
         <span className="px-2 py-2 opacity-50">CVEs (next)</span>
         <span className="px-2 py-2 opacity-50">Reports (next)</span>
         <form action={signOut} className="mt-auto"><button className="w-full rounded px-2 py-2 text-left hover:bg-white/10">Sign out</button></form>
