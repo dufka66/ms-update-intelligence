@@ -8,14 +8,18 @@ type Row = {
 }
 const strip = (h: string) => h.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000)
 const ms = (s?: string | null) => (s ? new Date(s).getTime() : 0)
+const decode = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&amp;/g, '&')
+const tag = (s: string, t: string): string | null => {
+  const m = s.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`))
+  return m ? decode(m[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim()) : null
+}
 
 async function fetchMsrc(): Promise<Row[]> {
   const r = await fetch('https://api.msrc.microsoft.com/cvrf/v3.0/updates', { headers: { Accept: 'application/json' }, cache: 'no-store' })
   if (!r.ok) throw new Error('MSRC returned HTTP ' + r.status)
   const j = (await r.json()) as { value: { ID: string; DocumentTitle?: string; InitialReleaseDate: string; CurrentReleaseDate: string; CvrfUrl: string }[] }
   return [...j.value].sort((a, b) => a.InitialReleaseDate.localeCompare(b.InitialReleaseDate)).slice(-6).map(u => ({
-    external_id: 'msrc:' + u.ID,
-    title: u.DocumentTitle || 'Security updates ' + u.ID,
+    external_id: 'msrc:' + u.ID, title: u.DocumentTitle || 'Security updates ' + u.ID,
     classification: 'Security Update', severity: 'Informational',
     release_date: u.InitialReleaseDate.slice(0, 10),
     source_url: 'https://msrc.microsoft.com/update-guide/releaseNote/' + u.ID,
@@ -27,12 +31,13 @@ async function fetchMsrc(): Promise<Row[]> {
 type Msg = { id: string; title: string; category?: string; severity?: string; isMajorChange?: boolean; startDateTime?: string
   lastModifiedDateTime?: string; actionRequiredByDateTime?: string | null; services?: string[]; body?: { content?: string } }
 
+const graphConfigured = () => !!(process.env.MS_TENANT_ID && process.env.MS_CLIENT_ID && process.env.MS_CLIENT_SECRET)
+
 async function fetchMessageCenter(): Promise<Row[]> {
   const { MS_TENANT_ID: t, MS_CLIENT_ID: c, MS_CLIENT_SECRET: s } = process.env
-  if (!t || !c || !s) throw new Error('MS_TENANT_ID, MS_CLIENT_ID and MS_CLIENT_SECRET are not set')
   const tr = await fetch(`https://login.microsoftonline.com/${t}/oauth2/v2.0/token`, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: c, client_secret: s, scope: 'https://graph.microsoft.com/.default', grant_type: 'client_credentials' }),
+    body: new URLSearchParams({ client_id: c!, client_secret: s!, scope: 'https://graph.microsoft.com/.default', grant_type: 'client_credentials' }),
   })
   if (!tr.ok) throw new Error('Microsoft token request failed (HTTP ' + tr.status + ')')
   const token = ((await tr.json()) as { access_token: string }).access_token
@@ -47,19 +52,12 @@ async function fetchMessageCenter(): Promise<Row[]> {
       severity: m.severity === 'critical' ? 'Critical' : m.severity === 'high' ? 'Important' : 'Informational',
       release_date: m.startDateTime ? m.startDateTime.slice(0, 10) : null,
       source_url: 'https://admin.microsoft.com/#/MessageCenter/:/messages/' + m.id,
-      description: m.body?.content ? strip(m.body.content) : null,
-      source_modified_at: m.lastModifiedDateTime ?? null,
+      description: m.body?.content ? strip(m.body.content) : null, source_modified_at: m.lastModifiedDateTime ?? null,
       source_payload: { category: m.category, isMajorChange: m.isMajorChange, services: m.services, actionRequiredBy: m.actionRequiredByDateTime },
     })
     url = j['@odata.nextLink']
   }
   return out
-}
-
-const decode = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&amp;/g, '&')
-const tag = (s: string, t: string): string | null => {
-  const m = s.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`))
-  return m ? decode(m[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim()) : null
 }
 
 async function fetchArchive(): Promise<Row[]> {
@@ -102,25 +100,59 @@ async function upsert(sb: SupabaseClient, orgId: string, sourceId: string, rows:
   return { created, changed }
 }
 
+type Kev = { cveID: string; vendorProject: string; product: string; vulnerabilityName: string; dateAdded: string; shortDescription: string
+  requiredAction: string; dueDate: string; knownRansomwareCampaignUse: string }
+
+async function syncKev(sb: SupabaseClient, orgId: string) {
+  const r = await fetch('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json', { cache: 'no-store' })
+  if (!r.ok) throw new Error('CISA returned HTTP ' + r.status)
+  const j = (await r.json()) as { vulnerabilities: Kev[] }
+  const list = j.vulnerabilities.filter(v => /microsoft/i.test(v.vendorProject))
+  const { data: ex } = await sb.from('cve_records').select('cve_id').eq('org_id', orgId)
+  const have = new Set((ex ?? []).map((e: { cve_id: string }) => e.cve_id))
+  const now = new Date().toISOString()
+  const batch = list.map(v => ({
+    org_id: orgId, cve_id: v.cveID, title: v.vulnerabilityName, description: v.shortDescription,
+    known_exploited: true, cisa_kev: true, cisa_kev_added: v.dateAdded,
+    exploitation_status: v.knownRansomwareCampaignUse === 'Known' ? 'Exploited in the wild, used in ransomware campaigns' : 'Exploited in the wild',
+    msrc_advisory_url: 'https://msrc.microsoft.com/update-guide/vulnerability/' + v.cveID,
+    sources: [{ name: 'CISA KEV', product: v.product, requiredAction: v.requiredAction, dueDate: v.dueDate }], source_retrieved_at: now,
+  }))
+  for (let i = 0; i < batch.length; i += 200) {
+    const { error } = await sb.from('cve_records').upsert(batch.slice(i, i + 200), { onConflict: 'org_id,cve_id' })
+    if (error) throw new Error(error.message)
+  }
+  return { seen: list.length, created: list.filter(v => !have.has(v.cveID)).length }
+}
+
 export async function runSync(trigger: 'schedule' | 'manual', orgId?: string) {
   const sb = admin()
-  let q = sb.from('update_sources').select('id, org_id, kind').in('kind', ['msrc', 'graph_service_comms', 'other']).eq('enabled', true)
+  let q = sb.from('update_sources').select('id, org_id, kind').in('kind', ['msrc', 'graph_service_comms', 'other', 'cisa_kev']).eq('enabled', true)
   if (orgId) q = q.eq('org_id', orgId)
   const { data: sources } = await q
   const results: { kind: string; ok: boolean; created?: number; changed?: number; error?: string }[] = []
   for (const s of sources ?? []) {
-    const started = new Date().toISOString()
-    await sb.from('update_sources').update({ last_attempt_at: started }).eq('id', s.id)
+    if (s.kind === 'graph_service_comms' && !graphConfigured()) {
+      await sb.from('update_sources').update({ status: 'needs_configuration' }).eq('id', s.id)
+      results.push({ kind: s.kind, ok: true, created: 0, changed: 0 })
+      continue
+    }
+    await sb.from('update_sources').update({ last_attempt_at: new Date().toISOString() }).eq('id', s.id)
     const { data: log } = await sb.from('source_sync_logs').insert({ org_id: s.org_id, source_id: s.id, status: 'running', trigger }).select('id').single()
     try {
-      const rows = s.kind === 'msrc' ? await fetchMsrc() : s.kind === 'graph_service_comms' ? await fetchMessageCenter() : await fetchArchive()
-      const { created, changed } = await upsert(sb, s.org_id, s.id, rows)
+      let seen = 0, created = 0, changed = 0
+      if (s.kind === 'cisa_kev') {
+        const r = await syncKev(sb, s.org_id); seen = r.seen; created = r.created
+      } else {
+        const rows = s.kind === 'msrc' ? await fetchMsrc() : s.kind === 'graph_service_comms' ? await fetchMessageCenter() : await fetchArchive()
+        const r = await upsert(sb, s.org_id, s.id, rows); seen = rows.length; created = r.created; changed = r.changed
+      }
       await sb.from('update_sources').update({ last_success_at: new Date().toISOString(), status: 'verified', last_error: null }).eq('id', s.id)
-      if (log) await sb.from('source_sync_logs').update({ status: 'success', finished_at: new Date().toISOString(), records_seen: rows.length, records_created: created, records_updated: changed }).eq('id', log.id)
+      if (log) await sb.from('source_sync_logs').update({ status: 'success', finished_at: new Date().toISOString(), records_seen: seen, records_created: created, records_updated: changed }).eq('id', log.id)
       results.push({ kind: s.kind, ok: true, created, changed })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      await sb.from('update_sources').update({ status: s.kind === 'graph_service_comms' ? 'needs_configuration' : 'error', last_error: msg }).eq('id', s.id)
+      await sb.from('update_sources').update({ status: 'error', last_error: msg }).eq('id', s.id)
       if (log) await sb.from('source_sync_logs').update({ status: 'failed', finished_at: new Date().toISOString(), error: msg }).eq('id', log.id)
       results.push({ kind: s.kind, ok: false, error: msg })
     }

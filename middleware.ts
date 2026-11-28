@@ -7,7 +7,8 @@ export async function middleware(req: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
   const p = req.nextUrl.pathname
-  const open = p.startsWith('/login') || p.startsWith('/auth')
+  // /api/sync is called by the daily Vercel cron without a session; it checks CRON_SECRET itself.
+  const open = p.startsWith('/login') || p.startsWith('/auth') || p.startsWith('/api/sync')
   const toLogin = (msg: string) => {
     const u = req.nextUrl.clone(); u.pathname = '/login'; u.search = '?error=' + encodeURIComponent(msg)
     return NextResponse.redirect(u)
