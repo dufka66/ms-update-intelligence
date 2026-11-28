@@ -56,6 +56,32 @@ async function fetchMessageCenter(): Promise<Row[]> {
   return out
 }
 
+const decode = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&amp;/g, '&')
+const tag = (s: string, t: string): string | null => {
+  const m = s.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`))
+  return m ? decode(m[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim()) : null
+}
+
+async function fetchArchive(): Promise<Row[]> {
+  const r = await fetch('https://mc.merill.net/rss.xml', { cache: 'no-store' })
+  if (!r.ok) throw new Error('Archive returned HTTP ' + r.status)
+  const xml = await r.text()
+  return xml.split('<item>').slice(1).map(it => {
+    const title = tag(it, 'title') ?? 'Untitled'
+    const link = tag(it, 'link')
+    const pub = tag(it, 'pubDate')
+    const date = pub && !isNaN(new Date(pub).getTime()) ? new Date(pub).toISOString() : null
+    const desc = tag(it, 'description')
+    return {
+      external_id: 'mca:' + (title.match(/^(MC\d+)/)?.[1] ?? link ?? title),
+      title, classification: 'Service Announcement', severity: 'Informational',
+      release_date: date ? date.slice(0, 10) : null, source_url: link,
+      description: desc ? strip(desc) : null, source_modified_at: date,
+      source_payload: { categories: [...it.matchAll(/<category>([^<]*)<\/category>/g)].map(c => decode(c[1])) },
+    }
+  })
+}
+
 async function upsert(sb: SupabaseClient, orgId: string, sourceId: string, rows: Row[]) {
   if (!rows.length) return { created: 0, changed: 0 }
   const { data: ex } = await sb.from('update_records').select('external_id, source_modified_at, review_state, source_changed')
@@ -78,7 +104,7 @@ async function upsert(sb: SupabaseClient, orgId: string, sourceId: string, rows:
 
 export async function runSync(trigger: 'schedule' | 'manual', orgId?: string) {
   const sb = admin()
-  let q = sb.from('update_sources').select('id, org_id, kind').in('kind', ['msrc', 'graph_service_comms']).eq('enabled', true)
+  let q = sb.from('update_sources').select('id, org_id, kind').in('kind', ['msrc', 'graph_service_comms', 'other']).eq('enabled', true)
   if (orgId) q = q.eq('org_id', orgId)
   const { data: sources } = await q
   const results: { kind: string; ok: boolean; created?: number; changed?: number; error?: string }[] = []
@@ -87,7 +113,7 @@ export async function runSync(trigger: 'schedule' | 'manual', orgId?: string) {
     await sb.from('update_sources').update({ last_attempt_at: started }).eq('id', s.id)
     const { data: log } = await sb.from('source_sync_logs').insert({ org_id: s.org_id, source_id: s.id, status: 'running', trigger }).select('id').single()
     try {
-      const rows = s.kind === 'msrc' ? await fetchMsrc() : await fetchMessageCenter()
+      const rows = s.kind === 'msrc' ? await fetchMsrc() : s.kind === 'graph_service_comms' ? await fetchMessageCenter() : await fetchArchive()
       const { created, changed } = await upsert(sb, s.org_id, s.id, rows)
       await sb.from('update_sources').update({ last_success_at: new Date().toISOString(), status: 'verified', last_error: null }).eq('id', s.id)
       if (log) await sb.from('source_sync_logs').update({ status: 'success', finished_at: new Date().toISOString(), records_seen: rows.length, records_created: created, records_updated: changed }).eq('id', log.id)
