@@ -20,24 +20,24 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const items = ((await q).data ?? []) as unknown as Item[]
 
   const week = isoWeek(new Date())
-  const lines = items.slice(0, 15).map(u => `- [${u.severity}] ${u.title}${u.source_changed ? ' (UPDATED)' : ''}${u.release_date ? ' (' + u.release_date + ')' : ''}${u.source_url ? '\n  ' + u.source_url : ''}`)
-  const body = `Hi,\n\nMicrosoft updates, week ${week}:\n\n${lines.join('\n')}\n\nRegards`
-  const outlook = 'https://outlook.office.com/mail/deeplink/compose?subject=' + encodeURIComponent('Microsoft updates, week ' + week) + '&body=' + encodeURIComponent(body.slice(0, 1800))
+  const lines = items.slice(0, 8).map(u => `- [${u.severity}] ${u.title}${u.source_url ? ' ' + u.source_url : ''}`)
+  const mailto = 'mailto:?subject=' + encodeURIComponent('Microsoft updates, week ' + week) + '&body=' + encodeURIComponent(`Beste collega's,\n\n${lines.join('\n')}\n\nMet vriendelijke groeten`)
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav className="flex gap-1 text-sm">{TABS.map(t => (
-          <a key={t} href={'/inbox?state=' + t} className={'rounded px-3 py-1.5 capitalize ' + (state === t ? 'bg-ms text-white' : 'bg-white border hover:bg-blue-50')}>{t}</a>))}
+          <a key={t} href={'/inbox?state=' + t} className={'rounded px-3 py-1.5 capitalize ' + (state === t ? 'bg-ms text-white' : 'border bg-white hover:bg-blue-50')}>{t}</a>))}
         </nav>
-        <div className="flex gap-2">
-          <a href={outlook} target="_blank" rel="noopener noreferrer" className="rounded border border-ms px-3 py-1.5 text-sm font-semibold text-ms hover:bg-blue-50">Email these in Outlook</a>
-          <form action={syncNow}><button className="rounded bg-ms px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-800">Sync now</button></form>
+        <div className="flex flex-wrap gap-2">
+          <a href={'/api/export?state=' + state} className="rounded bg-ms px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-800">Open in Outlook</a>
+          <a href={mailto} className="rounded border border-ms px-3 py-1.5 text-sm font-semibold text-ms hover:bg-blue-50">Plain text</a>
+          <form action={syncNow}><button className="rounded border px-3 py-1.5 text-sm font-semibold hover:bg-slate-50">Sync now</button></form>
         </div>
       </div>
       {synced && <p className="rounded border bg-white p-3 text-sm">{synced}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <div className="rounded border bg-white">
+      <div className="rounded-lg border bg-white shadow-sm">
         {items.length === 0 && <p className="p-4 text-sm text-slate-500">Nothing here. Press Sync now to fetch from Microsoft.</p>}
         {items.map(u => (
           <div key={u.id} className="flex items-start justify-between gap-4 border-b p-3 last:border-0">
