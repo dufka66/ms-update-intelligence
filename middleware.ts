@@ -9,8 +9,8 @@ export async function middleware(req: NextRequest) {
   const p = req.nextUrl.pathname
   // /api/sync is called by the daily Vercel cron without a session; it checks CRON_SECRET itself.
   const open = p.startsWith('/login') || p.startsWith('/auth') || p.startsWith('/api/sync')
-  const toLogin = (msg: string) => {
-    const u = req.nextUrl.clone(); u.pathname = '/login'; u.search = '?error=' + encodeURIComponent(msg)
+  const toLogin = (msg?: string) => {
+    const u = req.nextUrl.clone(); u.pathname = '/login'; u.search = msg ? '?error=' + encodeURIComponent(msg) : ''
     return NextResponse.redirect(u)
   }
   if (!url || !key) return open ? NextResponse.next() : toLogin('Supabase is not configured on the server.')
@@ -28,7 +28,7 @@ export async function middleware(req: NextRequest) {
       },
     })
     const { data: { user } } = await sb.auth.getUser()
-    if (!user && !open) return toLogin('Please sign in.')
+    if (!user && !open) return toLogin()
     if (user && p === '/login') { const u = req.nextUrl.clone(); u.pathname = '/dashboard'; u.search = ''; return NextResponse.redirect(u) }
     return res
   } catch {
