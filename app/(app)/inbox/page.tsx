@@ -1,18 +1,20 @@
 import { createClient } from '@/lib/supabase/server'
 import { syncNow } from '../updates/review'
 import StateButtons from '@/app/_components/StateButtons'
-import { Mail, ArrowRight, Search } from 'lucide-react'
+import { Mail, Search, ChevronDown } from 'lucide-react'
 
 const TABS = ['new', 'read', 'done', 'all']
 const PAGE = 50
-type Item = { id: string; title: string; classification: string; severity: string; release_date: string | null; source_url: string | null
-  description: string | null; review_state: string; source_changed: boolean; source_payload: { categories?: string[] } | null; update_sources: { name: string } | null }
+type Payload = { categories?: string[]; services?: string[]; actionRequiredBy?: string | null }
+type Item = { id: string; title: string; classification: string; severity: string; release_date: string | null; description: string | null; review_state: string
+  source_changed: boolean; source_modified_at: string | null; source_retrieved_at: string | null; reviewed_at: string | null
+  source_payload: Payload | null; update_sources: { name: string } | null }
 
 export default async function Inbox({ searchParams }: { searchParams: Promise<{ state?: string; q?: string; page?: string; error?: string; synced?: string }> }) {
   const { state = 'new', q: term = '', page = '1', error, synced } = await searchParams
   const p = Math.max(1, parseInt(page) || 1)
   const sb = await createClient()
-  let q = sb.from('update_records').select('id, title, classification, severity, release_date, source_url, description, review_state, source_changed, source_payload, update_sources(name)', { count: 'exact' })
+  let q = sb.from('update_records').select('id, title, classification, severity, release_date, description, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_payload, update_sources(name)', { count: 'exact' })
     .order('release_date', { ascending: false, nullsFirst: false }).range((p - 1) * PAGE, p * PAGE - 1)
   if (state !== 'all') q = q.eq('review_state', state)
   const clean = term.replace(/[%,()_\\]/g, ' ').trim()
@@ -20,7 +22,8 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const { data, count } = await q
   const items = (data ?? []) as unknown as Item[]
   const pages = Math.max(1, Math.ceil((count ?? 0) / PAGE))
-  const href = (o: Record<string, string>) => '/inbox?' + new URLSearchParams({ state, ...(clean ? { q: clean } : {}), ...o }).toString()
+  const href = (n: number) => '/inbox?' + new URLSearchParams({ state, page: String(n), ...(clean ? { q: clean } : {}) }).toString()
+  const dt = (s: string | null) => (s ? new Date(s).toLocaleString() : '–')
 
   return (
     <div className="space-y-4">
@@ -41,33 +44,46 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <p className="text-xs text-slate-500">{count ?? 0} messages. Updates are fetched automatically every day at 06:00 UTC.</p>
 
-      <div className="divide-y rounded-lg border bg-white shadow-sm">
+      <div className="divide-y rounded-xl border bg-white shadow-sm">
         {items.length === 0 && <p className="p-6 text-sm text-slate-500">Nothing here.</p>}
         {items.map(u => {
-          const topics = (u.source_payload?.categories ?? []).filter(c => c !== 'Message Center').slice(0, 3)
+          const topics = [...(u.source_payload?.categories ?? []), ...(u.source_payload?.services ?? [])].filter(t => t !== 'Message Center')
+          const info: [string, string][] = [
+            ['Source', u.update_sources?.name ?? 'Manual'], ['Published', u.release_date ?? '–'], ['Type', u.classification], ['Severity', u.severity],
+            ['Action required by', u.source_payload?.actionRequiredBy ? dt(u.source_payload.actionRequiredBy) : '–'],
+            ['Changed at source', dt(u.source_modified_at)], ['Last retrieved', dt(u.source_retrieved_at)], ['Reviewed', dt(u.reviewed_at)],
+          ]
           return (
-            <div key={u.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
-              <div className="min-w-0 flex-1">
-                <div className="font-medium">{u.title}{u.source_changed && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Updated by Microsoft</span>}</div>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                  <span>{u.release_date ?? 'no date'}</span><span>·</span><span>{u.update_sources?.name ?? 'Manual'}</span>
-                  {topics.map(t => <span key={t} className="rounded-full bg-blue-50 px-2 py-0.5 text-ms">{t}</span>)}
+            <details key={u.id} className="group p-4 open:bg-slate-50/60">
+              <summary className="flex cursor-pointer list-none items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">{u.title}{u.source_changed && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Updated by Microsoft</span>}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                    <span>{u.release_date ?? 'no date'}</span><span>·</span><span>{u.update_sources?.name ?? 'Manual'}</span>
+                    {topics.slice(0, 3).map(t => <span key={t} className="rounded-full bg-blue-50 px-2 py-0.5 text-ms">{t}</span>)}
+                  </div>
                 </div>
-                {u.description && <p className="mt-2 line-clamp-2 text-sm text-slate-600">{u.description}</p>}
+                <ChevronDown size={16} className="mt-1 shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="mt-4 grid gap-5 border-t pt-4 text-sm lg:grid-cols-3">
+                <div className="lg:col-span-2">
+                  {u.description ? <p className="whitespace-pre-line leading-relaxed text-slate-700">{u.description}</p> : <p className="text-slate-500">This source did not include any text.</p>}
+                  {topics.length > 3 && <div className="mt-3 flex flex-wrap gap-1.5">{topics.map(t => <span key={t} className="rounded-full bg-blue-50 px-2 py-0.5 text-xs text-ms">{t}</span>)}</div>}
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <StateButtons id={u.id} review={u.review_state} back={state} />
+                    <a href={'/api/export?id=' + u.id} className="inline-flex items-center gap-1 rounded-md border border-ms px-2.5 py-1.5 text-xs font-semibold text-ms hover:bg-blue-50"><Mail size={12} />Outlook</a>
+                  </div>
+                </div>
+                <dl className="space-y-2 text-xs">{info.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-slate-500">{k}</dt><dd className="text-right font-medium text-slate-800">{v}</dd></div>)}</dl>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5 text-xs">
-                <a href={'/inbox/' + u.id} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 hover:bg-slate-50"><ArrowRight size={12} />Open</a>
-                <a href={'/api/export?id=' + u.id} className="inline-flex items-center gap-1 rounded-md border border-ms px-2.5 py-1.5 font-semibold text-ms hover:bg-blue-50"><Mail size={12} />Outlook</a>
-                <StateButtons id={u.id} review={u.review_state} back={state} />
-              </div>
-            </div>)
+            </details>)
         })}
       </div>
       {pages > 1 && (
         <div className="flex items-center justify-between text-sm">
-          <a href={href({ page: String(p - 1) })} className={'rounded-md border bg-white px-3 py-1.5 ' + (p <= 1 ? 'pointer-events-none opacity-40' : 'hover:bg-slate-50')}>Previous</a>
+          <a href={href(p - 1)} className={'rounded-md border bg-white px-3 py-1.5 ' + (p <= 1 ? 'pointer-events-none opacity-40' : 'hover:bg-slate-50')}>Previous</a>
           <span className="text-slate-500">Page {p} of {pages}</span>
-          <a href={href({ page: String(p + 1) })} className={'rounded-md border bg-white px-3 py-1.5 ' + (p >= pages ? 'pointer-events-none opacity-40' : 'hover:bg-slate-50')}>Next</a>
+          <a href={href(p + 1)} className={'rounded-md border bg-white px-3 py-1.5 ' + (p >= pages ? 'pointer-events-none opacity-40' : 'hover:bg-slate-50')}>Next</a>
         </div>)}
     </div>
   )
