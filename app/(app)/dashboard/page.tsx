@@ -5,9 +5,10 @@ type Stats = { total: number; new: number; read: number; done: number; changed: 
   severity: Record<string, number>; sources: Record<string, number>; topics: { label: string; n: number }[]; trend: { week: string; n: number }[] }
 type Src = { name: string; status: string; last_success_at: string | null }
 type Fresh = { id: string; title: string; release_date: string | null }
-type Kev = { cve_id: string; title: string | null; cisa_kev_added: string | null; msrc_advisory_url: string | null }
+type Kev = { cve_id: string; title: string | null; cisa_kev_added: string | null; msrc_advisory_url: string | null; cvss_score: number | null }
 
 const SEV = ['Critical', 'Important', 'Moderate', 'Low', 'Informational']
+const CVSS_COLOR: Record<string, string> = { Critical: 'bg-red-600', High: 'bg-orange-500', Medium: 'bg-amber-400', Low: 'bg-sky-500', 'Not scored': 'bg-slate-300' }
 const SEV_COLOR: Record<string, string> = { Critical: 'bg-red-600', Important: 'bg-amber-500', Moderate: 'bg-yellow-400', Low: 'bg-sky-500', Informational: 'bg-slate-300' }
 const STATUS: Record<string, [string, string]> = { verified: ['bg-emerald-500', 'Healthy'], configured: ['bg-sky-500', 'Ready'], needs_configuration: ['bg-amber-500', 'Needs setup'], error: ['bg-red-500', 'Error'] }
 
@@ -46,14 +47,15 @@ function HBars({ rows, color = 'bg-ms' }: { rows: { label: string; n: number }[]
 
 export default async function Dashboard() {
   const sb = await createClient()
-  const [{ data: st }, { data: srcs }, { data: fresh }, { data: kev }] = await Promise.all([
+  const [{ data: st }, { data: srcs }, { data: fresh }, { data: kev }, { data: cvs }] = await Promise.all([
     sb.rpc('dashboard_stats'),
     sb.from('update_sources').select('name, status, last_success_at').order('name'),
     sb.from('update_records').select('id, title, release_date').eq('review_state', 'new').order('release_date', { ascending: false, nullsFirst: false }).limit(7),
-    sb.from('cve_records').select('cve_id, title, cisa_kev_added, msrc_advisory_url').eq('cisa_kev', true).order('cisa_kev_added', { ascending: false }).limit(5),
+    sb.from('cve_records').select('cve_id, title, cisa_kev_added, msrc_advisory_url, cvss_score').eq('cisa_kev', true).order('cisa_kev_added', { ascending: false }).limit(5),
+    sb.rpc('cve_severity_stats'),
   ])
   const s = (st ?? { total: 0, new: 0, read: 0, done: 0, changed: 0, week: 0, cves: 0, exploited: 0, reports: 0, severity: {}, sources: {}, topics: [], trend: [] }) as Stats
-  const S = (srcs ?? []) as Src[], F = (fresh ?? []) as Fresh[], K = (kev ?? []) as Kev[]
+  const S = (srcs ?? []) as Src[], F = (fresh ?? []) as Fresh[], K = (kev ?? []) as Kev[], CV = (cvs ?? {}) as Record<string, number>
 
   const weeks = Array.from({ length: 8 }, (_, i) => {
     const d = new Date(); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) - 7 * (7 - i)); return d.toISOString().slice(0, 10)
@@ -116,10 +118,11 @@ export default async function Dashboard() {
             : <p className="text-sm text-slate-500">Nothing to review. You are up to date.</p>}
         </Card>
         <Card title="Recently exploited (CISA KEV)" action={<a href="/cves" className="text-xs font-semibold text-ms hover:underline">View all</a>}>
+          {Object.keys(CV).length > 0 && <div className="mb-4"><Segments parts={['Critical', 'High', 'Medium', 'Low', 'Not scored'].map(x => ({ label: x, n: CV[x] ?? 0, color: CVSS_COLOR[x] }))} /></div>}
           {K.length ? <ul className="-my-2 divide-y">{K.map(c => (
             <li key={c.cve_id}><a href={'/cves?f=all&q=' + c.cve_id} className="group flex items-start justify-between gap-3 py-2.5">
               <span className="min-w-0"><span className="text-sm font-semibold text-red-700">{c.cve_id}</span><span className="line-clamp-1 block text-sm text-slate-600 group-hover:text-ms">{c.title}</span></span>
-              <span className="shrink-0 text-xs text-slate-400">{c.cisa_kev_added}</span></a></li>))}</ul>
+              <span className="shrink-0 text-xs text-slate-400">{c.cvss_score != null ? 'CVSS ' + c.cvss_score.toFixed(1) + ' · ' : ''}{c.cisa_kev_added}</span></a></li>))}</ul>
             : <p className="text-sm text-slate-500">No CVE data yet. It arrives with the next daily sync.</p>}
         </Card>
       </div>

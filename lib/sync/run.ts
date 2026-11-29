@@ -125,12 +125,50 @@ async function syncKev(sb: SupabaseClient, orgId: string) {
   return { seen: list.length, created: list.filter(v => !have.has(v.cveID)).length }
 }
 
+type NvdMetric = { type?: string; baseSeverity?: string; cvssData: { version: string; vectorString: string; baseScore: number; baseSeverity?: string } }
+type NvdCve = { published?: string; lastModified?: string; metrics?: Record<string, NvdMetric[]> }
+const titleCase = (s?: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : null)
+
+// Adds CVSS scores from the NVD API. NVD allows about 5 requests per 30 seconds without a key, 50 with NVD_API_KEY,
+// so each run scores as many CVEs as fit in the time budget and the rest follow on the next run.
+async function enrichCvss(sb: SupabaseClient, orgId: string, deadline: number): Promise<number> {
+  const key = process.env.NVD_API_KEY
+  const gap = key ? 800 : 6500
+  const stale = new Date(Date.now() - 14 * 864e5).toISOString()
+  const { data } = await sb.from('cve_records').select('id, cve_id').eq('org_id', orgId).is('cvss_score', null)
+    .or(`nvd_checked_at.is.null,nvd_checked_at.lt.${stale}`).order('cisa_kev_added', { ascending: false }).limit(60)
+  let done = 0
+  for (const row of (data ?? []) as { id: string; cve_id: string }[]) {
+    if (Date.now() + gap > deadline) break
+    const r = await fetch('https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=' + encodeURIComponent(row.cve_id), { headers: key ? { apiKey: key } : {}, cache: 'no-store' }).catch(() => null)
+    if (!r || r.status === 403 || r.status === 429 || r.status >= 500) break
+    if (r.ok) {
+      const j = (await r.json()) as { vulnerabilities?: { cve: NvdCve }[] }
+      const cve = j.vulnerabilities?.[0]?.cve
+      const m = cve?.metrics ?? {}
+      const pick = (['cvssMetricV31', 'cvssMetricV30', 'cvssMetricV40', 'cvssMetricV2'] as const).map(k => m[k]).find(a => a && a.length)
+      const metric = pick?.find(x => x.type === 'Primary') ?? pick?.[0]
+      await sb.from('cve_records').update({
+        nvd_checked_at: new Date().toISOString(),
+        ...(metric ? { cvss_score: metric.cvssData.baseScore, cvss_version: metric.cvssData.version, cvss_vector: metric.cvssData.vectorString, severity: titleCase(metric.cvssData.baseSeverity ?? metric.baseSeverity) } : {}),
+        ...(cve?.published ? { published_at: cve.published } : {}), ...(cve?.lastModified ? { last_modified_at: cve.lastModified } : {}),
+      }).eq('id', row.id)
+      if (metric) done++
+    } else {
+      await sb.from('cve_records').update({ nvd_checked_at: new Date().toISOString() }).eq('id', row.id)
+    }
+    await new Promise(res => setTimeout(res, gap))
+  }
+  return done
+}
+
 export async function runSync(trigger: 'schedule' | 'manual', orgId?: string) {
+  const t0 = Date.now()
   const sb = admin()
   let q = sb.from('update_sources').select('id, org_id, kind').in('kind', ['msrc', 'graph_service_comms', 'other', 'cisa_kev']).eq('enabled', true)
   if (orgId) q = q.eq('org_id', orgId)
   const { data: sources } = await q
-  const results: { kind: string; ok: boolean; created?: number; changed?: number; error?: string }[] = []
+  const results: { kind: string; ok: boolean; created?: number; changed?: number; scored?: number; error?: string }[] = []
   for (const s of sources ?? []) {
     if (s.kind === 'graph_service_comms' && !graphConfigured()) {
       await sb.from('update_sources').update({ status: 'needs_configuration' }).eq('id', s.id)
@@ -140,16 +178,17 @@ export async function runSync(trigger: 'schedule' | 'manual', orgId?: string) {
     await sb.from('update_sources').update({ last_attempt_at: new Date().toISOString() }).eq('id', s.id)
     const { data: log } = await sb.from('source_sync_logs').insert({ org_id: s.org_id, source_id: s.id, status: 'running', trigger }).select('id').single()
     try {
-      let seen = 0, created = 0, changed = 0
+      let seen = 0, created = 0, changed = 0, scored: number | undefined
       if (s.kind === 'cisa_kev') {
         const r = await syncKev(sb, s.org_id); seen = r.seen; created = r.created
+        scored = await enrichCvss(sb, s.org_id, t0 + 45000)
       } else {
         const rows = s.kind === 'msrc' ? await fetchMsrc() : s.kind === 'graph_service_comms' ? await fetchMessageCenter() : await fetchArchive()
         const r = await upsert(sb, s.org_id, s.id, rows); seen = rows.length; created = r.created; changed = r.changed
       }
       await sb.from('update_sources').update({ last_success_at: new Date().toISOString(), status: 'verified', last_error: null }).eq('id', s.id)
       if (log) await sb.from('source_sync_logs').update({ status: 'success', finished_at: new Date().toISOString(), records_seen: seen, records_created: created, records_updated: changed }).eq('id', log.id)
-      results.push({ kind: s.kind, ok: true, created, changed })
+      results.push({ kind: s.kind, ok: true, created, changed, scored })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       await sb.from('update_sources').update({ status: 'error', last_error: msg }).eq('id', s.id)

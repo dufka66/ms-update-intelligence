@@ -3,8 +3,12 @@ import { syncNow } from '../updates/review'
 import StateButtons from '@/app/_components/StateButtons'
 import { Mail, Search, ChevronDown } from 'lucide-react'
 
+export const maxDuration = 60
+
 const TABS = ['new', 'read', 'done', 'all']
 const PAGE = 50
+const SEV_BADGE: Record<string, string> = { Critical: 'bg-red-100 text-red-800', Important: 'bg-amber-100 text-amber-800', Moderate: 'bg-yellow-100 text-yellow-800', Low: 'bg-sky-100 text-sky-800', Informational: 'bg-slate-100 text-slate-600' }
+const STATE_BADGE: Record<string, [string, string]> = { new: ['bg-amber-100 text-amber-800', 'New'], read: ['bg-sky-100 text-sky-800', 'Read'], done: ['bg-emerald-100 text-emerald-800', 'Done'] }
 type Payload = { categories?: string[]; services?: string[]; actionRequiredBy?: string | null }
 type Item = { id: string; title: string; classification: string; severity: string; release_date: string | null; description: string | null; review_state: string
   source_changed: boolean; source_modified_at: string | null; source_retrieved_at: string | null; reviewed_at: string | null
@@ -63,7 +67,11 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                     {topics.slice(0, 3).map(t => <span key={t} className="rounded-full bg-blue-50 px-2 py-0.5 text-ms">{t}</span>)}
                   </div>
                 </div>
-                <ChevronDown size={16} className="mt-1 shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className={'rounded-full px-2.5 py-0.5 text-xs font-semibold ' + (SEV_BADGE[u.severity] ?? SEV_BADGE.Informational)}>{u.severity}</span>
+                  <span className={'rounded-full px-2.5 py-0.5 text-xs font-semibold ' + (STATE_BADGE[u.review_state]?.[0] ?? '')}>{STATE_BADGE[u.review_state]?.[1] ?? u.review_state}</span>
+                  <ChevronDown size={16} className="text-slate-400 transition-transform group-open:rotate-180" />
+                </div>
               </summary>
               <div className="mt-4 grid gap-5 border-t pt-4 text-sm lg:grid-cols-3">
                 <div className="lg:col-span-2">

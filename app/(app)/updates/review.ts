@@ -29,7 +29,7 @@ export async function syncNow() {
   let msg: string
   try {
     const res = await runSync('manual', p!.org_id)
-    msg = res.map(r => r.ok ? `${r.kind}: ${r.created} new, ${r.changed} changed` : `${r.kind}: ${r.error}`).join(' | ') || 'No sources enabled.'
+    msg = res.map(r => r.ok ? `${r.kind}: ${r.created} new, ${r.changed} changed${r.scored != null ? ', ' + r.scored + ' scored' : ''}` : `${r.kind}: ${r.error}`).join(' | ') || 'No sources enabled.'
   } catch (e) {
     msg = 'Sync failed: ' + (e instanceof Error ? e.message : String(e))
   }
