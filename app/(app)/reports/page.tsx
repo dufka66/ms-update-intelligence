@@ -43,7 +43,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                 <select name="status" defaultValue={r.status} className="rounded-md border bg-white p-1.5">{STATUSES.map(s => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}</select>
                 <button className="rounded-md border px-3 py-1.5 hover:bg-slate-50">Save status</button></form>
               {r.update_records.length ? <ul className="list-disc space-y-1 pl-5">{r.update_records.map(u => (
-                <li key={u.id}>{u.source_url ? <a className="text-ms hover:underline" href={u.source_url} target="_blank" rel="noopener noreferrer">{u.title}</a> : u.title}</li>))}</ul>
+                <li key={u.id}><a className="text-ms hover:underline" href={'/inbox/' + u.id}>{u.title}</a></li>))}</ul>
                 : <p className="text-slate-500">No messages attached.</p>}
             </div>
           </details>))}

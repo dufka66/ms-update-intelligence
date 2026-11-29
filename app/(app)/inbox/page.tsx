@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
-import { setState, syncNow } from '../updates/review'
-import { Mail, ExternalLink, Search } from 'lucide-react'
+import { syncNow } from '../updates/review'
+import StateButtons from '@/app/_components/StateButtons'
+import { Mail, ArrowRight, Search } from 'lucide-react'
 
 const TABS = ['new', 'read', 'done', 'all']
 const PAGE = 50
@@ -55,14 +56,9 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                 {u.description && <p className="mt-2 line-clamp-2 text-sm text-slate-600">{u.description}</p>}
               </div>
               <div className="flex shrink-0 items-center gap-1.5 text-xs">
-                {u.source_url && <a href={u.source_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 hover:bg-slate-50"><ExternalLink size={12} />Open</a>}
+                <a href={'/inbox/' + u.id} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 hover:bg-slate-50"><ArrowRight size={12} />Open</a>
                 <a href={'/api/export?id=' + u.id} className="inline-flex items-center gap-1 rounded-md border border-ms px-2.5 py-1.5 font-semibold text-ms hover:bg-blue-50"><Mail size={12} />Outlook</a>
-                <form action={setState} className="flex gap-1.5">
-                  <input type="hidden" name="id" value={u.id} /><input type="hidden" name="back" value={state} />
-                  {u.review_state === 'new' && <button name="state" value="read" className="rounded-md border px-2.5 py-1.5 hover:bg-slate-50">Mark read</button>}
-                  {u.review_state !== 'done' && <button name="state" value="done" className="rounded-md bg-ms px-2.5 py-1.5 text-white hover:bg-blue-800">Done</button>}
-                  {u.review_state !== 'new' && <button name="state" value="new" className="rounded-md border px-2.5 py-1.5 hover:bg-slate-50">Reopen</button>}
-                </form>
+                <StateButtons id={u.id} review={u.review_state} back={state} />
               </div>
             </div>)
         })}

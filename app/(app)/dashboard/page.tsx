@@ -4,7 +4,7 @@ import { Inbox, RefreshCw, CheckCircle2, ShieldAlert, ClipboardList, Layers, Arr
 type Stats = { total: number; new: number; read: number; done: number; changed: number; week: number; cves: number; exploited: number; reports: number
   severity: Record<string, number>; sources: Record<string, number>; topics: { label: string; n: number }[]; trend: { week: string; n: number }[] }
 type Src = { name: string; status: string; last_success_at: string | null }
-type Fresh = { title: string; release_date: string | null; source_url: string | null }
+type Fresh = { id: string; title: string; release_date: string | null }
 type Kev = { cve_id: string; title: string | null; cisa_kev_added: string | null; msrc_advisory_url: string | null }
 
 const SEV = ['Critical', 'Important', 'Moderate', 'Low', 'Informational']
@@ -49,7 +49,7 @@ export default async function Dashboard() {
   const [{ data: st }, { data: srcs }, { data: fresh }, { data: kev }] = await Promise.all([
     sb.rpc('dashboard_stats'),
     sb.from('update_sources').select('name, status, last_success_at').order('name'),
-    sb.from('update_records').select('title, release_date, source_url').eq('review_state', 'new').order('release_date', { ascending: false, nullsFirst: false }).limit(7),
+    sb.from('update_records').select('id, title, release_date').eq('review_state', 'new').order('release_date', { ascending: false, nullsFirst: false }).limit(7),
     sb.from('cve_records').select('cve_id, title, cisa_kev_added, msrc_advisory_url').eq('cisa_kev', true).order('cisa_kev_added', { ascending: false }).limit(5),
   ])
   const s = (st ?? { total: 0, new: 0, read: 0, done: 0, changed: 0, week: 0, cves: 0, exploited: 0, reports: 0, severity: {}, sources: {}, topics: [], trend: [] }) as Stats
@@ -111,13 +111,13 @@ export default async function Dashboard() {
       <div className="grid gap-5 lg:grid-cols-2">
         <Card title="Waiting for review" action={<a href="/inbox?state=new" className="text-xs font-semibold text-ms hover:underline">View all</a>}>
           {F.length ? <ul className="-my-2 divide-y">{F.map((u, i) => (
-            <li key={i}><a href={u.source_url ?? '/inbox'} target={u.source_url ? '_blank' : undefined} rel="noopener noreferrer" className="group flex items-start justify-between gap-3 py-2.5">
+            <li key={i}><a href={'/inbox/' + u.id} className="group flex items-start justify-between gap-3 py-2.5">
               <span className="line-clamp-2 text-sm group-hover:text-ms">{u.title}</span><span className="shrink-0 text-xs text-slate-400">{u.release_date}</span></a></li>))}</ul>
             : <p className="text-sm text-slate-500">Nothing to review. You are up to date.</p>}
         </Card>
         <Card title="Recently exploited (CISA KEV)" action={<a href="/cves" className="text-xs font-semibold text-ms hover:underline">View all</a>}>
           {K.length ? <ul className="-my-2 divide-y">{K.map(c => (
-            <li key={c.cve_id}><a href={c.msrc_advisory_url ?? '/cves'} target="_blank" rel="noopener noreferrer" className="group flex items-start justify-between gap-3 py-2.5">
+            <li key={c.cve_id}><a href={'/cves?f=all&q=' + c.cve_id} className="group flex items-start justify-between gap-3 py-2.5">
               <span className="min-w-0"><span className="text-sm font-semibold text-red-700">{c.cve_id}</span><span className="line-clamp-1 block text-sm text-slate-600 group-hover:text-ms">{c.title}</span></span>
               <span className="shrink-0 text-xs text-slate-400">{c.cisa_kev_added}</span></a></li>))}</ul>
             : <p className="text-sm text-slate-500">No CVE data yet. It arrives with the next daily sync.</p>}
