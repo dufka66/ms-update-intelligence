@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { syncNow } from '../updates/review'
 import StateButtons from '@/app/_components/StateButtons'
+import ExportBar from '@/app/_components/ExportBar'
 import { Mail, Search, ChevronDown } from 'lucide-react'
 
 export const maxDuration = 60
@@ -18,6 +19,9 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const { state = 'new', q: term = '', page = '1', error, synced } = await searchParams
   const p = Math.max(1, parseInt(page) || 1)
   const sb = await createClient()
+  const { data: { user } } = await sb.auth.getUser()
+  const { data: prof } = user ? await sb.from('profiles').select('roles(name)').eq('id', user.id).maybeSingle() : { data: null }
+  const isAdmin = (prof?.roles as unknown as { name: string } | null)?.name === 'administrator'
   let q = sb.from('update_records').select('id, title, classification, severity, release_date, description, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_payload, update_sources(name)', { count: 'exact' })
     .order('release_date', { ascending: false, nullsFirst: false }).range((p - 1) * PAGE, p * PAGE - 1)
   if (state !== 'all') q = q.eq('review_state', state)
@@ -41,12 +45,16 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
             <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
             <input name="q" defaultValue={clean} placeholder="Search MC number or title" className="w-64 rounded-md border bg-white py-1.5 pl-8 pr-2 text-sm" />
           </form>
-          <form action={syncNow}><button className="rounded-md border bg-white px-3 py-1.5 text-sm font-semibold hover:bg-slate-50">Refresh now</button></form>
+          {isAdmin
+            ? <form action={syncNow}><button className="rounded-md border bg-white px-3 py-1.5 text-sm font-semibold hover:bg-slate-50">Refresh now</button></form>
+            : <button disabled title="Only administrators can refresh" className="cursor-not-allowed rounded-md border bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-400">Refresh now</button>}
         </div>
       </div>
       {synced && <p className="rounded-md border bg-white p-3 text-sm">{synced}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <p className="text-xs text-slate-500">{count ?? 0} messages. Updates are fetched automatically every day at 06:00 UTC.</p>
+
+      <ExportBar />
 
       <div className="divide-y rounded-xl border bg-white shadow-sm">
         {items.length === 0 && <p className="p-6 text-sm text-slate-500">Nothing here.</p>}
@@ -59,7 +67,8 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
           ]
           return (
             <details key={u.id} className="group p-4 open:bg-slate-50/60">
-              <summary className="flex cursor-pointer list-none items-start justify-between gap-3">
+              <summary className="flex cursor-pointer list-none items-start gap-3">
+                <input type="checkbox" name="id" value={u.id} form="exportForm" aria-label={'Select ' + u.title} className="mt-1 h-4 w-4 shrink-0 accent-ms" />
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">{u.title}{u.source_changed && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Updated by Microsoft</span>}</div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">

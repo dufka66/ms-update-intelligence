@@ -9,6 +9,9 @@ type Rep = { id: string; title: string; iso_year: number; iso_week: number; repo
 export default async function Reports({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams
   const sb = await createClient()
+  const { data: { user } } = await sb.auth.getUser()
+  const { data: prof } = user ? await sb.from('profiles').select('roles(name)').eq('id', user.id).maybeSingle() : { data: null }
+  const isAdmin = (prof?.roles as unknown as { name: string } | null)?.name === 'administrator'
   const { data } = await sb.from('weekly_reports').select('id, title, iso_year, iso_week, reporting_period, environment, status, executive_summary, created_at, update_records(id, title, source_url)')
     .order('created_at', { ascending: false }).limit(100)
   const reps = (data ?? []) as unknown as Rep[]
@@ -16,6 +19,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const f = 'mt-1 w-full rounded-md border bg-white p-2 font-normal'
   return (
     <div className="space-y-6">
+      {isAdmin && <div className="flex justify-end"><a href="/api/reports/export" className="rounded-md border border-ms bg-white px-3 py-1.5 text-sm font-semibold text-ms hover:bg-blue-50">Export all reports to Excel</a></div>}
       <form action={createReport} className="rounded-xl border bg-white p-5 shadow-sm">
         <h2 className="mb-4 text-sm font-semibold">New weekly report</h2>
         <div className="grid gap-4 text-sm font-semibold md:grid-cols-3">
@@ -42,6 +46,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
               <form action={setReportStatus} className="flex items-center gap-2"><input type="hidden" name="id" value={r.id} />
                 <select name="status" defaultValue={r.status} className="rounded-md border bg-white p-1.5">{STATUSES.map(s => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}</select>
                 <button className="rounded-md border px-3 py-1.5 hover:bg-slate-50">Save status</button></form>
+              {isAdmin && <a href={'/api/reports/export?id=' + r.id} className="inline-block rounded-md border border-ms px-3 py-1.5 text-ms hover:bg-blue-50">Export to Excel</a>}
               {r.update_records.length ? <ul className="list-disc space-y-1 pl-5">{r.update_records.map(u => (
                 <li key={u.id}><a className="text-ms hover:underline" href={'/inbox/' + u.id}>{u.title}</a></li>))}</ul>
                 : <p className="text-slate-500">No messages attached.</p>}

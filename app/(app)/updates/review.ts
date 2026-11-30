@@ -25,11 +25,11 @@ export async function syncNow() {
   if (!user) redirect('/login')
   const { data: p } = await sb.from('profiles').select('org_id, roles(name)').eq('id', user.id).single()
   const role = (p?.roles as unknown as { name: string } | null)?.name
-  if (!p || role === 'read_only') redirect('/inbox?error=' + encodeURIComponent('Your role cannot start a sync.'))
+  if (!p || role !== 'administrator') redirect('/inbox?error=' + encodeURIComponent('Only administrators can refresh manually.'))
   let msg: string
   try {
     const res = await runSync('manual', p!.org_id)
-    msg = res.map(r => r.ok ? `${r.kind}: ${r.created} new, ${r.changed} changed${r.scored != null ? ', ' + r.scored + ' scored' : ''}` : `${r.kind}: ${r.error}`).join(' | ') || 'No sources enabled.'
+    msg = res.map(r => r.ok ? `${r.kind}: ${r.created} new, ${r.changed} changed` : `${r.kind}: ${r.error}`).join(' | ') || 'No sources enabled.'
   } catch (e) {
     msg = 'Sync failed: ' + (e instanceof Error ? e.message : String(e))
   }
