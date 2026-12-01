@@ -22,6 +22,7 @@ export async function setState(fd: FormData) {
 }
 
 const KEY = 'manual_refresh'
+const LABEL: Record<string, string> = { msrc: 'Security updates (MSRC)', other: 'Message Center archive', cisa_kev: 'Exploited CVEs (CISA)', graph_service_comms: 'Message Center (Graph)' }
 
 export async function syncNow() {
   const sb = await createClient()
@@ -34,7 +35,7 @@ export async function syncNow() {
 
   const { data: cur } = await sb.from('application_settings').select('value').eq('org_id', orgId).eq('key', KEY).maybeSingle()
   const v = (cur?.value ?? null) as { started_at?: string; finished_at?: string | null } | null
-  if (v?.started_at && !v.finished_at && Date.now() - new Date(v.started_at).getTime() < 5 * 60 * 1000) redirect('/inbox?error=' + encodeURIComponent('A refresh is already running.'))
+  if (v?.started_at && !v.finished_at && Date.now() - new Date(v.started_at).getTime() < 5 * 60 * 1000) redirect('/inbox')
 
   const startedAt = new Date().toISOString()
   const { error } = await sb.from('application_settings').upsert({ org_id: orgId, key: KEY, value: { started_at: startedAt, finished_at: null, summary: null } }, { onConflict: 'org_id,key' })
@@ -45,7 +46,7 @@ export async function syncNow() {
     let summary: string
     try {
       const res = await runSync('manual', orgId)
-      summary = res.map(r => r.ok ? `${r.kind}: ${r.created} new, ${r.changed} changed${r.scored != null ? ', ' + r.scored + ' scored' : ''}` : `${r.kind}: ${r.error}`).join(' | ') || 'No sources enabled.'
+      summary = res.map(r => (LABEL[r.kind] ?? r.kind) + ': ' + (r.skipped ? 'not configured, skipped' : r.ok ? `${r.created} new, ${r.changed} changed${r.scored != null ? ', ' + r.scored + ' scored' : ''}` : r.error)).join(' | ') || 'No sources enabled.'
     } catch (e) {
       summary = 'Refresh failed: ' + (e instanceof Error ? e.message : String(e))
     }

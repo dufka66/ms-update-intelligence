@@ -80,23 +80,48 @@ async function fetchArchive(): Promise<Row[]> {
   })
 }
 
+type Existing = { external_id: string; title: string; description: string | null; severity: string; release_date: string | null
+  source_modified_at: string | null; review_state: string; source_changed: boolean }
+type Change = { field: string; old?: string; new?: string; added?: string[]; removed?: string[] }
+const sentences = (s: string | null) => (s ?? '').split(/(?<=[.!?])\s+|\n+/).map(x => x.trim()).filter(Boolean)
+
+// Works out what Microsoft actually changed, so nobody has to compare the old and new text by hand.
+function diffRow(old: Existing, r: Row): { summary: string; changes: Change[] } {
+  const changes: Change[] = []
+  if (old.title !== r.title) changes.push({ field: 'Title', old: old.title, new: r.title })
+  if (old.severity !== r.severity) changes.push({ field: 'Severity', old: old.severity, new: r.severity })
+  if ((old.release_date ?? '') !== (r.release_date ?? '')) changes.push({ field: 'Publish date', old: old.release_date ?? '-', new: r.release_date ?? '-' })
+  const before = sentences(old.description), next = sentences(r.description)
+  const had = new Set(before), has = new Set(next)
+  const added = next.filter(x => !had.has(x)).slice(0, 30), removed = before.filter(x => !has.has(x)).slice(0, 30)
+  if (added.length || removed.length) changes.push({ field: 'Description', added, removed })
+  const parts = changes.map(c => (c.field === 'Description' ? `Description (+${c.added?.length ?? 0} / -${c.removed?.length ?? 0} sentences)` : c.field))
+  return { summary: parts.length ? 'Changed: ' + parts.join(', ') : 'Only the modified date changed, the text is identical', changes }
+}
+
 async function upsert(sb: SupabaseClient, orgId: string, sourceId: string, rows: Row[]) {
   if (!rows.length) return { created: 0, changed: 0 }
-  const { data: ex } = await sb.from('update_records').select('external_id, source_modified_at, review_state, source_changed')
+  const { data: ex } = await sb.from('update_records').select('external_id, title, description, severity, release_date, source_modified_at, review_state, source_changed')
     .eq('org_id', orgId).eq('source_id', sourceId).in('external_id', rows.map(r => r.external_id))
-  const seen = new Map((ex ?? []).map((e: { external_id: string; source_modified_at: string | null; review_state: string; source_changed: boolean }) => [e.external_id, e]))
+  const seen = new Map((ex ?? []).map((e: Existing) => [e.external_id, e] as [string, Existing]))
   let created = 0, changed = 0
   const now = new Date().toISOString()
+  const diffs = new Map<string, { summary: string; changes: Change[]; oldAt: string | null; newAt: string | null }>()
   const batch = rows.map(r => {
     const e = seen.get(r.external_id)
     const isChanged = !!e && ms(r.source_modified_at) > 0 && ms(e.source_modified_at) !== ms(r.source_modified_at)
     if (!e) created++
-    if (isChanged) changed++
+    if (isChanged && e) { changed++; diffs.set(r.external_id, { ...diffRow(e, r), oldAt: e.source_modified_at, newAt: r.source_modified_at }) }
     return { org_id: orgId, source_id: sourceId, source_type: 'imported', verification_status: 'unverified', source_retrieved_at: now, ...r,
       review_state: isChanged ? 'new' : e?.review_state ?? 'new', source_changed: isChanged ? true : e?.source_changed ?? false }
   })
-  const { error } = await sb.from('update_records').upsert(batch, { onConflict: 'org_id,source_id,external_id' })
+  const { data: saved, error } = await sb.from('update_records').upsert(batch, { onConflict: 'org_id,source_id,external_id' }).select('id, external_id')
   if (error) throw new Error(error.message)
+  if (diffs.size) {
+    const ids = new Map((saved ?? []).map((s: { id: string; external_id: string }) => [s.external_id, s.id] as [string, string]))
+    const list = [...diffs].flatMap(([ext, d]) => (ids.get(ext) ? [{ org_id: orgId, update_id: ids.get(ext), summary: d.summary, changes: d.changes, old_modified_at: d.oldAt, new_modified_at: d.newAt }] : []))
+    if (list.length) await sb.from('update_changes').insert(list)
+  }
   return { created, changed }
 }
 
@@ -168,11 +193,11 @@ export async function runSync(trigger: 'schedule' | 'manual', orgId?: string) {
   let q = sb.from('update_sources').select('id, org_id, kind').in('kind', ['msrc', 'graph_service_comms', 'other', 'cisa_kev']).eq('enabled', true)
   if (orgId) q = q.eq('org_id', orgId)
   const { data: sources } = await q
-  const results: { kind: string; ok: boolean; created?: number; changed?: number; scored?: number; error?: string }[] = []
+  const results: { kind: string; ok: boolean; created?: number; changed?: number; scored?: number; skipped?: boolean; error?: string }[] = []
   for (const s of sources ?? []) {
     if (s.kind === 'graph_service_comms' && !graphConfigured()) {
       await sb.from('update_sources').update({ status: 'needs_configuration' }).eq('id', s.id)
-      results.push({ kind: s.kind, ok: true, created: 0, changed: 0 })
+      results.push({ kind: s.kind, ok: true, created: 0, changed: 0, skipped: true })
       continue
     }
     await sb.from('update_sources').update({ last_attempt_at: new Date().toISOString() }).eq('id', s.id)
