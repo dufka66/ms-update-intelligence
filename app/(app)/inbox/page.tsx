@@ -39,6 +39,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const pages = Math.max(1, Math.ceil((count ?? 0) / PAGE))
   const href = (n: number) => '/inbox?' + new URLSearchParams({ state, page: String(n), ...(clean ? { q: clean } : {}) }).toString()
   const dt = (s: string | null) => (s ? new Date(s).toLocaleString() : '–')
+  const nice = (s: string) => s.replace(/\bcisa_kev\b/g, 'Exploited CVEs').replace(/\bgraph_service_comms\b/g, 'Message Center (Graph)').replace(/\bmsrc\b/g, 'Security updates').replace(/\bother\b/g, 'Message Center archive')
 
   return (
     <div className="space-y-4">
@@ -60,7 +61,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
         </div>
       </div>
       {running && <><AutoRefresh /><p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">Refresh is running in the background. You can keep working, this page updates by itself.</p></>}
-      {!running && rf?.finished_at && <p className="text-xs text-slate-500">Last manual refresh finished {new Date(rf.finished_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })}{rf.summary ? ' · ' + rf.summary : ''}</p>}
+      {!running && rf?.finished_at && <p className="text-xs text-slate-500">Last manual refresh finished {new Date(rf.finished_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })}{rf.summary ? ' · ' + nice(rf.summary) : ''}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error} <a href={`/inbox?state=${state}`} className="ml-2 underline">Dismiss</a></p>}
       <p className="text-xs text-slate-500">{count ?? 0} messages · Automatic daily sync: {auto?.[0] ? 'last ran ' + new Date(auto[0].started_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' }) : 'has not run yet (check CRON_SECRET in Vercel)'}</p>
 
@@ -97,6 +98,10 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
               </summary>
               <div className="mt-4 grid gap-5 border-t pt-4 text-sm lg:grid-cols-3">
                 <div className="lg:col-span-2">
+                  {u.source_changed && chg.length === 0 && (
+                    <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                      <b>Microsoft updated this message</b> on {dt(u.source_modified_at)}. Change tracking was not active yet, so the old text was not saved and we cannot show what changed. The next change will be shown here in detail.
+                    </div>)}
                   {chg.length > 0 && (
                     <div className={'mb-4 rounded-lg border p-4 ' + (u.source_changed ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-slate-50')}>
                       <h4 className="mb-3 text-sm font-semibold">What changed</h4>
@@ -104,8 +109,9 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                         <li key={c.id}>
                           <div className="text-xs font-semibold">{dt(c.detected_at)}<span className="ml-1 font-normal text-slate-600">· {c.summary}</span></div>
                           {c.new_modified_at && <div className="text-xs text-slate-500">Modified by Microsoft: {dt(c.new_modified_at)}</div>}
-                          {c.changes.map((ch, i) => ch.field === 'Description' ? (
+                          {c.changes.map((ch, i) => (ch.added || ch.removed) ? (
                             <div key={i} className="mt-2 space-y-1 text-sm">
+                              <div className="text-xs font-semibold text-slate-600">{ch.field}</div>
                               {ch.added?.map((s, j) => <p key={'a' + j} className="rounded bg-emerald-100 px-2 py-1 text-emerald-900"><b>+</b> {s}</p>)}
                               {ch.removed?.map((s, j) => <p key={'r' + j} className="rounded bg-red-100 px-2 py-1 text-red-900 line-through"><b>-</b> {s}</p>)}
                             </div>

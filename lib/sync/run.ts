@@ -99,6 +99,21 @@ function diffRow(old: Existing, r: Row): { summary: string; changes: Change[] } 
   return { summary: parts.length ? 'Changed: ' + parts.join(', ') : 'Only the modified date changed, the text is identical', changes }
 }
 
+// MSRC lists a short note for every revision of a monthly release. Those notes are what actually changed.
+async function fetchRevisions(url: string, since: string | null): Promise<string[]> {
+  try {
+    const r = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(20000) })
+    if (!r.ok) return []
+    const j = (await r.json()) as { DocumentTracking?: { RevisionHistory?: { Number?: string; Date?: string; Description?: { Value?: string } }[] } }
+    return (j.DocumentTracking?.RevisionHistory ?? [])
+      .filter(h => !since || ms(h.Date) > ms(since))
+      .map(h => `${(h.Date ?? '').slice(0, 10)} (revision ${h.Number ?? '?'}): ${strip(h.Description?.Value ?? '')}`.slice(0, 1200))
+      .slice(-10)
+  } catch {
+    return []
+  }
+}
+
 async function upsert(sb: SupabaseClient, orgId: string, sourceId: string, rows: Row[]) {
   if (!rows.length) return { created: 0, changed: 0 }
   const { data: ex } = await sb.from('update_records').select('external_id, title, description, severity, release_date, source_modified_at, review_state, source_changed')
@@ -115,6 +130,21 @@ async function upsert(sb: SupabaseClient, orgId: string, sourceId: string, rows:
     return { org_id: orgId, source_id: sourceId, source_type: 'imported', verification_status: 'unverified', source_retrieved_at: now, ...r,
       review_state: isChanged ? 'new' : e?.review_state ?? 'new', source_changed: isChanged ? true : e?.source_changed ?? false }
   })
+  let looked = 0
+  for (const r of rows) {
+    const d = diffs.get(r.external_id)
+    const url = r.source_payload.cvrfUrl as string | undefined
+    if (!d || !url || looked >= 4) continue
+    looked++
+    const notes = await fetchRevisions(url, d.oldAt)
+    if (notes.length) {
+      const others = d.changes.map(c => c.field)
+      d.changes.unshift({ field: 'Revision notes from Microsoft', added: notes })
+      d.summary = 'Changed: Revision notes (' + notes.length + ')' + (others.length ? ', ' + others.join(', ') : '')
+    } else if (d.summary.startsWith('Only the modified date')) {
+      d.summary = 'Microsoft revised this release, but no revision notes could be retrieved'
+    }
+  }
   const { data: saved, error } = await sb.from('update_records').upsert(batch, { onConflict: 'org_id,source_id,external_id' }).select('id, external_id')
   if (error) throw new Error(error.message)
   if (diffs.size) {

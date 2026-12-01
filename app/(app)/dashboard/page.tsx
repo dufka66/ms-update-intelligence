@@ -5,6 +5,7 @@ type Stats = { total: number; new: number; read: number; done: number; changed: 
   severity: Record<string, number>; sources: Record<string, number>; topics: { label: string; n: number }[]; trend: { week: string; n: number }[] }
 type Src = { name: string; status: string; last_success_at: string | null }
 type Fresh = { id: string; title: string; release_date: string | null }
+type Chg = { id: string; detected_at: string; summary: string; update_records: { title: string } | null }
 type Kev = { cve_id: string; title: string | null; cisa_kev_added: string | null; msrc_advisory_url: string | null; cvss_score: number | null }
 
 const SEV = ['Critical', 'Important', 'Moderate', 'Low', 'Informational']
@@ -47,15 +48,17 @@ function HBars({ rows, color = 'bg-ms' }: { rows: { label: string; n: number }[]
 
 export default async function Dashboard() {
   const sb = await createClient()
-  const [{ data: st }, { data: srcs }, { data: fresh }, { data: kev }, { data: cvs }] = await Promise.all([
+  const [{ data: st }, { data: srcs }, { data: fresh }, { data: kev }, { data: cvs }, { data: chs }] = await Promise.all([
     sb.rpc('dashboard_stats'),
     sb.from('update_sources').select('name, status, last_success_at').order('name'),
     sb.from('update_records').select('id, title, release_date').eq('review_state', 'new').order('release_date', { ascending: false, nullsFirst: false }).limit(7),
     sb.from('cve_records').select('cve_id, title, cisa_kev_added, msrc_advisory_url, cvss_score').eq('cisa_kev', true).order('cisa_kev_added', { ascending: false }).limit(5),
     sb.rpc('cve_severity_stats'),
+    sb.from('update_changes').select('id, detected_at, summary, update_records(title)').order('detected_at', { ascending: false }).limit(6),
   ])
   const s = (st ?? { total: 0, new: 0, read: 0, done: 0, changed: 0, week: 0, cves: 0, exploited: 0, reports: 0, severity: {}, sources: {}, topics: [], trend: [] }) as Stats
   const S = (srcs ?? []) as Src[], F = (fresh ?? []) as Fresh[], K = (kev ?? []) as Kev[], CV = (cvs ?? {}) as Record<string, number>
+  const CH = (chs ?? []) as unknown as Chg[]
 
   const weeks = Array.from({ length: 8 }, (_, i) => {
     const d = new Date(); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) - 7 * (7 - i)); return d.toISOString().slice(0, 10)
@@ -110,7 +113,15 @@ export default async function Dashboard() {
         </Card>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Card title="Recently changed by Microsoft" action={<a href="/inbox?state=all" className="text-xs font-semibold text-ms hover:underline">View all</a>}>
+          {CH.length ? <ul className="-my-2 divide-y">{CH.map(c => (
+            <li key={c.id}><a href={'/inbox?state=all&q=' + encodeURIComponent((c.update_records?.title ?? '').slice(0, 50))} className="group block py-2.5">
+              <span className="line-clamp-1 text-sm font-medium group-hover:text-ms">{c.update_records?.title}</span>
+              <span className="block text-xs text-amber-800">{c.summary}</span>
+              <span className="block text-[11px] text-slate-400">{new Date(c.detected_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })}</span></a></li>))}</ul>
+            : <p className="text-sm text-slate-500">No changes detected yet. They appear here after a sync finds one.</p>}
+        </Card>
         <Card title="Waiting for review" action={<a href="/inbox?state=new" className="text-xs font-semibold text-ms hover:underline">View all</a>}>
           {F.length ? <ul className="-my-2 divide-y">{F.map((u, i) => (
             <li key={i}><a href={'/inbox/' + u.id} className="group flex items-start justify-between gap-3 py-2.5">

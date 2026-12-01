@@ -22,7 +22,7 @@ export async function setState(fd: FormData) {
 }
 
 const KEY = 'manual_refresh'
-const LABEL: Record<string, string> = { msrc: 'Security updates (MSRC)', other: 'Message Center archive', cisa_kev: 'Exploited CVEs (CISA)', graph_service_comms: 'Message Center (Graph)' }
+const LABEL: Record<string, string> = { msrc: 'Security updates (MSRC)', other: 'Message Center archive', cisa_kev: 'Exploited CVEs', graph_service_comms: 'Message Center (Graph)' }
 
 export async function syncNow() {
   const sb = await createClient()
@@ -46,7 +46,10 @@ export async function syncNow() {
     let summary: string
     try {
       const res = await runSync('manual', orgId)
-      summary = res.map(r => (LABEL[r.kind] ?? r.kind) + ': ' + (r.skipped ? 'not configured, skipped' : r.ok ? `${r.created} new, ${r.changed} changed${r.scored != null ? ', ' + r.scored + ' scored' : ''}` : r.error)).join(' | ') || 'No sources enabled.'
+      summary = res
+        .filter(x => !x.skipped && (!x.ok || x.created || x.changed || x.scored))
+        .map(x => (LABEL[x.kind] ?? x.kind) + ': ' + (x.ok ? [x.created ? `${x.created} new` : '', x.changed ? `${x.changed} changed` : '', x.scored ? `${x.scored} scored` : ''].filter(Boolean).join(', ') : x.error))
+        .join(' | ') || 'No new or changed messages.'
     } catch (e) {
       summary = 'Refresh failed: ' + (e instanceof Error ? e.message : String(e))
     }
