@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { syncNow } from '../updates/review'
 import StateButtons from '@/app/_components/StateButtons'
 import ExportBar from '@/app/_components/ExportBar'
+import AutoRefresh from '@/app/_components/AutoRefresh'
 import { Mail, Search, ChevronDown } from 'lucide-react'
 
 export const maxDuration = 60
@@ -22,6 +23,9 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const { data: { user } } = await sb.auth.getUser()
   const { data: prof } = user ? await sb.from('profiles').select('roles(name)').eq('id', user.id).maybeSingle() : { data: null }
   const isAdmin = (prof?.roles as unknown as { name: string } | null)?.name === 'administrator'
+  const { data: st } = await sb.from('application_settings').select('value').eq('key', 'manual_refresh').maybeSingle()
+  const rf = (st?.value ?? null) as { started_at?: string; finished_at?: string | null; summary?: string | null } | null
+  const running = !!rf?.started_at && !rf.finished_at && Date.now() - new Date(rf.started_at).getTime() < 5 * 60 * 1000
   let q = sb.from('update_records').select('id, title, classification, severity, release_date, description, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_payload, update_sources(name)', { count: 'exact' })
     .order('release_date', { ascending: false, nullsFirst: false }).range((p - 1) * PAGE, p * PAGE - 1)
   if (state !== 'all') q = q.eq('review_state', state)
@@ -46,11 +50,14 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
             <input name="q" defaultValue={clean} placeholder="Search MC number or title" className="w-64 rounded-md border bg-white py-1.5 pl-8 pr-2 text-sm" />
           </form>
           {isAdmin
-            ? <form action={syncNow}><button className="rounded-md border bg-white px-3 py-1.5 text-sm font-semibold hover:bg-slate-50">Refresh now</button></form>
+            ? (running
+              ? <button disabled className="cursor-wait rounded-md border bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-500">Refreshing…</button>
+              : <form action={syncNow}><button className="rounded-md border bg-white px-3 py-1.5 text-sm font-semibold hover:bg-slate-50">Refresh now</button></form>)
             : <button disabled title="Only administrators can refresh" className="cursor-not-allowed rounded-md border bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-400">Refresh now</button>}
         </div>
       </div>
-      {synced && <p className="rounded-md border bg-white p-3 text-sm">{synced}</p>}
+      {running && <><AutoRefresh /><p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">Refresh is running in the background. You can keep working, this page updates by itself.</p></>}
+      {!running && rf?.finished_at && <p className="text-xs text-slate-500">Last manual refresh finished {new Date(rf.finished_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' })}{rf.summary ? ' · ' + rf.summary : ''}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <p className="text-xs text-slate-500">{count ?? 0} messages. Updates are fetched automatically every day at 06:00 UTC.</p>
 

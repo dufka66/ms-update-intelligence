@@ -2,6 +2,8 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { after } from 'next/server'
+import { admin } from '@/lib/supabase/admin'
 import { runSync } from '@/lib/sync/run'
 
 export async function setState(fd: FormData) {
@@ -19,6 +21,8 @@ export async function setState(fd: FormData) {
   redirect(to(''))
 }
 
+const KEY = 'manual_refresh'
+
 export async function syncNow() {
   const sb = await createClient()
   const { data: { user } } = await sb.auth.getUser()
@@ -26,13 +30,26 @@ export async function syncNow() {
   const { data: p } = await sb.from('profiles').select('org_id, roles(name)').eq('id', user.id).single()
   const role = (p?.roles as unknown as { name: string } | null)?.name
   if (!p || role !== 'administrator') redirect('/inbox?error=' + encodeURIComponent('Only administrators can refresh manually.'))
-  let msg: string
-  try {
-    const res = await runSync('manual', p!.org_id)
-    msg = res.map(r => r.ok ? `${r.kind}: ${r.created} new, ${r.changed} changed` : `${r.kind}: ${r.error}`).join(' | ') || 'No sources enabled.'
-  } catch (e) {
-    msg = 'Sync failed: ' + (e instanceof Error ? e.message : String(e))
-  }
-  revalidatePath('/inbox'); revalidatePath('/dashboard'); revalidatePath('/cves')
-  redirect('/inbox?synced=' + encodeURIComponent(msg))
+  const orgId = p!.org_id as string
+
+  const { data: cur } = await sb.from('application_settings').select('value').eq('org_id', orgId).eq('key', KEY).maybeSingle()
+  const v = (cur?.value ?? null) as { started_at?: string; finished_at?: string | null } | null
+  if (v?.started_at && !v.finished_at && Date.now() - new Date(v.started_at).getTime() < 5 * 60 * 1000) redirect('/inbox?error=' + encodeURIComponent('A refresh is already running.'))
+
+  const startedAt = new Date().toISOString()
+  const { error } = await sb.from('application_settings').upsert({ org_id: orgId, key: KEY, value: { started_at: startedAt, finished_at: null, summary: null } }, { onConflict: 'org_id,key' })
+  if (error) redirect('/inbox?error=' + encodeURIComponent(error.message))
+
+  // Runs after the response has been sent, so the page stays usable while the sync works.
+  after(async () => {
+    let summary: string
+    try {
+      const res = await runSync('manual', orgId)
+      summary = res.map(r => r.ok ? `${r.kind}: ${r.created} new, ${r.changed} changed${r.scored != null ? ', ' + r.scored + ' scored' : ''}` : `${r.kind}: ${r.error}`).join(' | ') || 'No sources enabled.'
+    } catch (e) {
+      summary = 'Refresh failed: ' + (e instanceof Error ? e.message : String(e))
+    }
+    await admin().from('application_settings').upsert({ org_id: orgId, key: KEY, value: { started_at: startedAt, finished_at: new Date().toISOString(), summary } }, { onConflict: 'org_id,key' })
+  })
+  redirect('/inbox')
 }
