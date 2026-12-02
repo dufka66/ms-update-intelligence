@@ -16,7 +16,7 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
       <section className="rounded-xl border bg-white p-5 shadow-sm">
         <h2 className="mb-4 text-sm font-semibold">Account</h2>
         <dl className="mb-4 space-y-2 text-sm">
-          <div className="flex justify-between"><dt className="text-slate-500">Email</dt><dd className="font-medium">{p?.email ?? user?.email}</dd></div>
+          <div className="flex justify-between"><dt className="text-slate-500">Email</dt><dd className="font-medium">{user?.email}</dd></div>
           <div className="flex justify-between"><dt className="text-slate-500">Role</dt><dd className="font-medium capitalize">{role?.replace('_', ' ') ?? 'No role'}</dd></div>
         </dl>
         <form action={saveName}>
