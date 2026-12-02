@@ -5,10 +5,12 @@ import StateButtons from '@/app/_components/StateButtons'
 import { lineDiff } from '@/lib/diff'
 import { ArrowLeft, Mail } from 'lucide-react'
 
+type Rev = { to_state: string; created_at: string; user: { email: string; display_name: string | null } | null }
+const who = (r?: Rev) => r?.user?.display_name || r?.user?.email || 'unknown user'
 type Version = { version_no: number; captured_at: string; source_modified_at: string | null; body_markdown: string }
 type Item = { id: string; title: string; classification: string; severity: string; release_date: string | null; description: string | null; body_markdown: string | null
   update_notes: string[] | null; review_state: string; source_changed: boolean; source_modified_at: string | null; source_retrieved_at: string | null; reviewed_at: string | null; source_url: string | null
-  source_payload: { categories?: string[]; services?: string[]; actionRequiredBy?: string | null } | null; update_sources: { name: string } | null }
+  source_payload: { categories?: string[]; services?: string[]; actionRequiredBy?: string | null } | null; update_sources: { name: string } | null; update_reviews: Rev[] }
 
 type P = { children?: React.ReactNode }
 // Message text is untrusted: no raw HTML is rendered, and images are only loaded from Microsoft's support site.
@@ -32,7 +34,7 @@ export default async function Detail({ params, searchParams }: { params: Promise
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound()
   const sb = await createClient()
   const [{ data }, { data: vs }] = await Promise.all([
-    sb.from('update_records').select('id, title, classification, severity, release_date, description, body_markdown, update_notes, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_url, source_payload, update_sources(name)').eq('id', id).maybeSingle(),
+    sb.from('update_records').select('id, title, classification, severity, release_date, description, body_markdown, update_notes, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_url, source_payload, update_sources(name), update_reviews(to_state, created_at, user:profiles(email, display_name))').eq('id', id).maybeSingle(),
     sb.from('update_versions').select('version_no, captured_at, source_modified_at, body_markdown').eq('update_id', id).order('version_no', { ascending: false }),
   ])
   if (!data) notFound()
@@ -40,6 +42,7 @@ export default async function Detail({ params, searchParams }: { params: Promise
   const versions = (vs ?? []) as Version[]
   const notes = u.update_notes ?? []
   const dt = (s: string | null) => (s ? new Date(s).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' }) : '–')
+  const revs = [...(u.update_reviews ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))
   const topics = [...(u.source_payload?.categories ?? []), ...(u.source_payload?.services ?? [])].filter(t => t !== 'Message Center')
 
   const to = versions.find(v => v.version_no === Number(sp.to)) ?? versions[0]
@@ -50,7 +53,7 @@ export default async function Detail({ params, searchParams }: { params: Promise
 
   const info: [string, string][] = [
     ['Source', u.update_sources?.name ?? 'Manual'], ['Published', u.release_date ?? '–'], ['Type', u.classification], ['Severity', u.severity],
-    ['Changed at source', dt(u.source_modified_at)], ['Last retrieved', dt(u.source_retrieved_at)], ['Reviewed', dt(u.reviewed_at)], ['Versions kept', String(versions.length)],
+    ['Changed at source', dt(u.source_modified_at)], ['Last retrieved', dt(u.source_retrieved_at)], ...(revs.length ? revs.slice(0, 4).map((r): [string, string] => [(r.to_state === 'new' ? 'Reopened' : r.to_state === 'done' ? 'Done' : 'Read') + ' by', who(r) + ' · ' + dt(r.created_at)]) : [['Reviewed', '–'] as [string, string]]), ['Versions kept', String(versions.length)],
   ]
   const sel = 'rounded-md border bg-white p-1.5 text-sm'
   return (

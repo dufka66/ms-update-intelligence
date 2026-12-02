@@ -3,8 +3,14 @@ import { createReport, setReportStatus } from './actions'
 
 const STATUSES = ['draft', 'under_review', 'pending_approval', 'approved', 'rejected', 'published', 'archived']
 const BADGE: Record<string, string> = { draft: 'bg-slate-100 text-slate-700', under_review: 'bg-sky-100 text-sky-800', pending_approval: 'bg-amber-100 text-amber-800', approved: 'bg-emerald-100 text-emerald-800', rejected: 'bg-red-100 text-red-800', published: 'bg-blue-100 text-blue-800', archived: 'bg-slate-100 text-slate-500' }
+type Rev = { to_state: string; created_at: string; user: { email: string; display_name: string | null } | null }
+type Msg = { id: string; title: string; review_state: string; update_reviews: Rev[] }
+const handled = (u: Msg) => {
+  const r = [...(u.update_reviews ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)).find(x => x.to_state === u.review_state)
+  return r && u.review_state !== 'new' ? `${u.review_state} by ${r.user?.display_name || r.user?.email || 'unknown user'}` : ''
+}
 type Rep = { id: string; title: string; iso_year: number; iso_week: number; reporting_period: string | null; environment: string | null; status: string; executive_summary: string | null
-  created_at: string; update_records: { id: string; title: string; source_url: string | null }[] }
+  created_at: string; update_records: Msg[] }
 
 export default async function Reports({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams
@@ -12,7 +18,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const { data: { user } } = await sb.auth.getUser()
   const { data: prof } = user ? await sb.from('profiles').select('roles(name)').eq('id', user.id).maybeSingle() : { data: null }
   const isAdmin = (prof?.roles as unknown as { name: string } | null)?.name === 'administrator'
-  const { data } = await sb.from('weekly_reports').select('id, title, iso_year, iso_week, reporting_period, environment, status, executive_summary, created_at, update_records(id, title, source_url)')
+  const { data } = await sb.from('weekly_reports').select('id, title, iso_year, iso_week, reporting_period, environment, status, executive_summary, created_at, update_records(id, title, review_state, update_reviews(to_state, created_at, user:profiles(email, display_name)))')
     .order('created_at', { ascending: false }).limit(100)
   const reps = (data ?? []) as unknown as Rep[]
   const week = (() => { const t = new Date(); const d = new Date(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate())); const n = d.getUTCDay() || 7; d.setUTCDate(d.getUTCDate() + 4 - n); return Math.ceil(((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7) })()
@@ -48,7 +54,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                 <button className="rounded-md border px-3 py-1.5 hover:bg-slate-50">Save status</button></form>
               {isAdmin && <a href={'/api/reports/export?id=' + r.id} className="inline-block rounded-md border border-ms px-3 py-1.5 text-ms hover:bg-blue-50">Export to Excel</a>}
               {r.update_records.length ? <ul className="list-disc space-y-1 pl-5">{r.update_records.map(u => (
-                <li key={u.id}><a className="text-ms hover:underline" href={'/inbox/' + u.id}>{u.title}</a></li>))}</ul>
+                <li key={u.id}><a className="text-ms hover:underline" href={'/inbox/' + u.id}>{u.title}</a>{handled(u) && <span className="ml-2 text-xs text-slate-500">· {handled(u)}</span>}</li>))}</ul>
                 : <p className="text-slate-500">No messages attached.</p>}
             </div>
           </details>))}

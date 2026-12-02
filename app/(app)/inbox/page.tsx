@@ -12,11 +12,13 @@ const PAGE = 50
 const SEV_BADGE: Record<string, string> = { Critical: 'bg-red-100 text-red-800', Important: 'bg-amber-100 text-amber-800', Moderate: 'bg-yellow-100 text-yellow-800', Low: 'bg-sky-100 text-sky-800', Informational: 'bg-slate-100 text-slate-600' }
 const STATE_BADGE: Record<string, [string, string]> = { new: ['bg-amber-100 text-amber-800', 'New'], read: ['bg-sky-100 text-sky-800', 'Read'], done: ['bg-emerald-100 text-emerald-800', 'Done'] }
 type Change = { field: string; old?: string; new?: string; added?: string[]; removed?: string[] }
+type Rev = { to_state: string; created_at: string; user: { email: string; display_name: string | null } | null }
+const who = (r?: Rev) => r?.user?.display_name || r?.user?.email || 'unknown user'
 type Chg = { id: string; detected_at: string; new_modified_at: string | null; summary: string; changes: Change[] }
 type Payload = { categories?: string[]; services?: string[]; actionRequiredBy?: string | null }
 type Item = { id: string; title: string; classification: string; severity: string; release_date: string | null; description: string | null; review_state: string
   source_changed: boolean; source_modified_at: string | null; source_retrieved_at: string | null; reviewed_at: string | null
-  source_payload: Payload | null; update_sources: { name: string } | null; update_changes: Chg[]; update_notes: string[] | null }
+  source_payload: Payload | null; update_sources: { name: string } | null; update_changes: Chg[]; update_notes: string[] | null; update_reviews: Rev[] }
 
 export default async function Inbox({ searchParams }: { searchParams: Promise<{ state?: string; q?: string; page?: string; error?: string; synced?: string }> }) {
   const { state = 'new', q: term = '', page = '1', error, synced } = await searchParams
@@ -24,12 +26,14 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const sb = await createClient()
   const { data: { user } } = await sb.auth.getUser()
   const { data: prof } = user ? await sb.from('profiles').select('roles(name)').eq('id', user.id).maybeSingle() : { data: null }
-  const isAdmin = (prof?.roles as unknown as { name: string } | null)?.name === 'administrator'
+  const role = (prof?.roles as unknown as { name: string } | null)?.name
+  const isAdmin = role === 'administrator'
+  const canMark = !!role && role !== 'read_only'
   const { data: st } = await sb.from('application_settings').select('value').eq('key', 'manual_refresh').maybeSingle()
   const rf = (st?.value ?? null) as { started_at?: string; finished_at?: string | null; summary?: string | null } | null
   const running = !!rf?.started_at && !rf.finished_at && Date.now() - new Date(rf.started_at).getTime() < 5 * 60 * 1000
   const { data: auto } = await sb.from('source_sync_logs').select('started_at').eq('trigger', 'schedule').order('started_at', { ascending: false }).limit(1)
-  let q = sb.from('update_records').select('id, title, classification, severity, release_date, description, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_payload, update_sources(name), update_changes(id, detected_at, new_modified_at, summary, changes), update_notes', { count: 'exact' })
+  let q = sb.from('update_records').select('id, title, classification, severity, release_date, description, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_payload, update_sources(name), update_changes(id, detected_at, new_modified_at, summary, changes), update_notes, update_reviews(to_state, created_at, user:profiles(email, display_name))', { count: 'exact' })
     .order('release_date', { ascending: false, nullsFirst: false }).range((p - 1) * PAGE, p * PAGE - 1)
   if (state !== 'all') q = q.eq('review_state', state)
   const clean = term.replace(/[%,()_\\]/g, ' ').trim()
@@ -65,7 +69,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
       {error && <p role="alert" className="text-sm text-red-700">{error} <a href={`/inbox?state=${state}`} className="ml-2 underline">Dismiss</a></p>}
       <p className="text-xs text-slate-500">{count ?? 0} messages · Automatic daily sync: {auto?.[0] ? 'last ran ' + new Date(auto[0].started_at).toLocaleString('nl-BE', { timeZone: 'Europe/Brussels' }) : 'has not run yet (check CRON_SECRET in Vercel)'}</p>
 
-      <ExportBar />
+      <ExportBar state={state} canMark={canMark} />
 
       <div className="divide-y rounded-xl border bg-white shadow-sm">
         {items.length === 0 && <p className="p-6 text-sm text-slate-500">Nothing here.</p>}
@@ -74,10 +78,12 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
           const chg = [...(u.update_changes ?? [])].sort((a, b) => b.detected_at.localeCompare(a.detected_at))
           const latest = chg[0]
           const notes = u.update_notes ?? []
+          const revs = [...(u.update_reviews ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))
+          const handled = u.review_state !== 'new' ? revs.find(r => r.to_state === u.review_state) : undefined
           const info: [string, string][] = [
             ['Source', u.update_sources?.name ?? 'Manual'], ['Published', u.release_date ?? '–'], ['Type', u.classification], ['Severity', u.severity],
             ['Action required by', u.source_payload?.actionRequiredBy ? dt(u.source_payload.actionRequiredBy) : '–'],
-            ['Changed at source', dt(u.source_modified_at)], ['Last retrieved', dt(u.source_retrieved_at)], ['Reviewed', dt(u.reviewed_at)],
+            ['Changed at source', dt(u.source_modified_at)], ['Last retrieved', dt(u.source_retrieved_at)], ...(revs.length ? revs.slice(0, 4).map((r): [string, string] => [(r.to_state === 'new' ? 'Reopened' : r.to_state === 'done' ? 'Done' : 'Read') + ' by', who(r) + ' · ' + dt(r.created_at)]) : [['Reviewed', '–'] as [string, string]]),
           ]
           return (
             <details key={u.id} className="group p-4 open:bg-slate-50/60">
@@ -89,6 +95,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                     : u.source_changed && latest && <div className="mt-1 text-xs text-amber-800">{latest.summary}</div>}
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                     <span>{u.release_date ?? 'no date'}</span><span>·</span><span>{u.update_sources?.name ?? 'Manual'}</span>
+                    {handled && <><span>·</span><span className="font-medium text-slate-700">{u.review_state === 'done' ? 'Done' : 'Read'} by {who(handled)}</span></>}
                     {topics.slice(0, 3).map(t => <span key={t} className="rounded-full bg-blue-50 px-2 py-0.5 text-ms">{t}</span>)}
                   </div>
                 </div>
@@ -130,7 +137,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                   {topics.length > 3 && <div className="mt-3 flex flex-wrap gap-1.5">{topics.map(t => <span key={t} className="rounded-full bg-blue-50 px-2 py-0.5 text-xs text-ms">{t}</span>)}</div>}
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <a href={'/inbox/' + u.id} className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700">Full details</a>
-                    <StateButtons id={u.id} review={u.review_state} back={state} />
+                    {canMark && <StateButtons id={u.id} review={u.review_state} back={state} />}
                     <a href={'/api/export?id=' + u.id} className="inline-flex items-center gap-1 rounded-md border border-ms px-2.5 py-1.5 text-xs font-semibold text-ms hover:bg-blue-50"><Mail size={12} />Outlook</a>
                   </div>
                 </div>

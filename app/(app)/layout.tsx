@@ -16,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="min-w-0">
         <header className="flex items-center justify-between border-b bg-white px-7 py-3">
           <PageTitle />
-          <span className="text-sm text-slate-500">{user.email} <span className="ml-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-ms">{role ?? 'no role'}</span></span>
+          <a href="/profile" className="text-sm text-slate-500 hover:text-ms">{user.email} <span className="ml-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-ms">{role ?? 'no role'}</span></a>
         </header>
         <div className="mx-auto max-w-[1280px] p-7">{children}</div>
       </div>

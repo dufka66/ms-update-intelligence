@@ -1,25 +1,52 @@
 'use server'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
 import { after } from 'next/server'
 import { admin } from '@/lib/supabase/admin'
+import { createClient } from '@/lib/supabase/server'
 import { runSync } from '@/lib/sync/run'
+
+const UUID = /^[0-9a-f-]{36}$/i
+type State = 'new' | 'read' | 'done'
+
+// Changes the state of one or more messages and writes who did it to the activity log.
+async function apply(ids: string[], to: State, fail: (m: string) => never) {
+  const sb = await createClient()
+  const { data: { user } } = await sb.auth.getUser()
+  if (!user) redirect('/login')
+  const { data: p } = await sb.from('profiles').select('org_id').eq('id', user.id).single()
+  if (!p) fail('Your account has no profile.')
+  const { data: cur } = await sb.from('update_records').select('id, review_state').in('id', ids)
+  const todo = ((cur ?? []) as { id: string; review_state: string }[]).filter(r => r.review_state !== to).map(r => r.id)
+  if (!todo.length) return
+  const { error } = await sb.from('update_records').update({ review_state: to, reviewed_by: user.id, reviewed_at: new Date().toISOString(), source_changed: false }).in('id', todo)
+  if (error) fail(error.message)
+  const { error: e2 } = await sb.from('update_reviews').insert(todo.map(update_id => ({ org_id: p!.org_id, update_id, user_id: user.id, to_state: to })))
+  if (e2) fail(e2.message)
+  revalidatePath('/inbox'); revalidatePath('/dashboard'); revalidatePath('/reports')
+}
 
 export async function setState(fd: FormData) {
   const state = String(fd.get('state') ?? '')
   const id = String(fd.get('id') ?? '')
   const back = String(fd.get('back') ?? 'new')
-  const to = (extra: string) => (back === 'detail' && id ? '/inbox/' + id : '/inbox?state=' + encodeURIComponent(back)) + extra
-  if (!['new', 'read', 'done'].includes(state) || !id) redirect('/inbox?error=' + encodeURIComponent(`Invalid request (state: ${state || 'missing'}, id: ${id ? 'ok' : 'missing'}).`))
-  const sb = await createClient()
-  const { data: { user } } = await sb.auth.getUser()
-  if (!user) redirect('/login')
-  const { error } = await sb.from('update_records').update({ review_state: state, reviewed_by: user.id, reviewed_at: new Date().toISOString(), source_changed: false }).eq('id', id)
-  if (error) redirect('/inbox?error=' + encodeURIComponent(error.message))
-  revalidatePath('/inbox'); revalidatePath('/dashboard')
-  redirect(to(''))
+  const dest = back === 'detail' && id ? '/inbox/' + id : '/inbox?state=' + encodeURIComponent(back)
+  if (!['new', 'read', 'done'].includes(state) || !UUID.test(id)) redirect('/inbox?error=' + encodeURIComponent(`Invalid request (state: ${state || 'missing'}, id: ${id ? 'ok' : 'missing'}).`))
+  await apply([id], state as State, (m): never => redirect('/inbox?error=' + encodeURIComponent(m)))
+  redirect(dest)
 }
+
+async function bulk(fd: FormData, to: State) {
+  const back = String(fd.get('back') ?? 'new')
+  const go = (e?: string) => '/inbox?state=' + encodeURIComponent(back) + (e ? '&error=' + encodeURIComponent(e) : '')
+  const ids = [...new Set(fd.getAll('id').map(String))].filter(i => UUID.test(i)).slice(0, 200)
+  if (!ids.length) redirect(go('Select at least one message.'))
+  await apply(ids, to, (m): never => redirect(go(m)))
+  redirect(go())
+}
+export async function bulkRead(fd: FormData) { await bulk(fd, 'read') }
+export async function bulkDone(fd: FormData) { await bulk(fd, 'done') }
+export async function bulkReopen(fd: FormData) { await bulk(fd, 'new') }
 
 const KEY = 'manual_refresh'
 const LABEL: Record<string, string> = { msrc: 'Security updates (MSRC)', other: 'Message Center archive', cisa_kev: 'Exploited CVEs', graph_service_comms: 'Message Center (Graph)' }

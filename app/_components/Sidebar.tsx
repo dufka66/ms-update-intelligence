@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, Inbox, ShieldAlert, ClipboardList, LogOut } from 'lucide-react'
+import { LayoutDashboard, Inbox, ShieldAlert, ClipboardList, LogOut, User } from 'lucide-react'
 
 const NAV = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -23,7 +23,8 @@ export default function Sidebar({ signOut }: { signOut: () => Promise<void> }) {
           <Icon size={16} />{label}
         </Link>
       ))}
-      <form action={signOut} className="mt-auto">
+      <Link href="/profile" className={'mt-auto flex items-center gap-3 rounded border-l-[3px] px-3 py-2 transition-colors ' + (path.startsWith('/profile') ? 'border-sky-400 bg-white/10 text-white' : 'border-transparent hover:bg-white/5')}><User size={16} />My profile</Link>
+      <form action={signOut}>
         <button className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-white/5"><LogOut size={16} />Sign out</button>
       </form>
     </aside>
