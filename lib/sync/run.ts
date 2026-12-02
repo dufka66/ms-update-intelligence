@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { admin } from '@/lib/supabase/admin'
+import { enrichBodies } from './bodies'
 
 type Row = {
   external_id: string; title: string; classification: string; severity: string
@@ -114,7 +115,7 @@ async function fetchRevisions(url: string, since: string | null): Promise<string
   }
 }
 
-async function upsert(sb: SupabaseClient, orgId: string, sourceId: string, rows: Row[]) {
+async function upsert(sb: SupabaseClient, orgId: string, sourceId: string, rows: Row[], trackChanges = true) {
   if (!rows.length) return { created: 0, changed: 0 }
   const { data: ex } = await sb.from('update_records').select('external_id, title, description, severity, release_date, source_modified_at, review_state, source_changed')
     .eq('org_id', orgId).eq('source_id', sourceId).in('external_id', rows.map(r => r.external_id))
@@ -148,6 +149,11 @@ async function upsert(sb: SupabaseClient, orgId: string, sourceId: string, rows:
   const { data: saved, error } = await sb.from('update_records').upsert(batch, { onConflict: 'org_id,source_id,external_id' }).select('id, external_id')
   if (error) throw new Error(error.message)
   if (diffs.size) {
+    // Changed messages get their full text fetched again.
+    const again = (saved ?? []).filter((s: { external_id: string }) => diffs.has(s.external_id)).map((s: { id: string }) => s.id)
+    if (again.length) await sb.from('update_records').update({ body_fetched_at: null }).in('id', again)
+  }
+  if (trackChanges && diffs.size) {
     const ids = new Map((saved ?? []).map((s: { id: string; external_id: string }) => [s.external_id, s.id] as [string, string]))
     const list = [...diffs].flatMap(([ext, d]) => (ids.get(ext) ? [{ org_id: orgId, update_id: ids.get(ext), summary: d.summary, changes: d.changes, old_modified_at: d.oldAt, new_modified_at: d.newAt }] : []))
     if (list.length) await sb.from('update_changes').insert(list)
@@ -239,7 +245,8 @@ export async function runSync(trigger: 'schedule' | 'manual', orgId?: string) {
         scored = await enrichCvss(sb, s.org_id, t0 + 45000)
       } else {
         const rows = s.kind === 'msrc' ? await fetchMsrc() : s.kind === 'graph_service_comms' ? await fetchMessageCenter() : await fetchArchive()
-        const r = await upsert(sb, s.org_id, s.id, rows); seen = rows.length; created = r.created; changed = r.changed
+        const r = await upsert(sb, s.org_id, s.id, rows, s.kind !== 'other'); seen = rows.length; created = r.created; changed = r.changed
+        if (s.kind === 'other') await enrichBodies(sb, s.org_id, t0 + 30000)
       }
       await sb.from('update_sources').update({ last_success_at: new Date().toISOString(), status: 'verified', last_error: null }).eq('id', s.id)
       if (log) await sb.from('source_sync_logs').update({ status: 'success', finished_at: new Date().toISOString(), records_seen: seen, records_created: created, records_updated: changed }).eq('id', log.id)

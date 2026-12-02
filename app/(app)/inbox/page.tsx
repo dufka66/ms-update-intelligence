@@ -16,7 +16,7 @@ type Chg = { id: string; detected_at: string; new_modified_at: string | null; su
 type Payload = { categories?: string[]; services?: string[]; actionRequiredBy?: string | null }
 type Item = { id: string; title: string; classification: string; severity: string; release_date: string | null; description: string | null; review_state: string
   source_changed: boolean; source_modified_at: string | null; source_retrieved_at: string | null; reviewed_at: string | null
-  source_payload: Payload | null; update_sources: { name: string } | null; update_changes: Chg[] }
+  source_payload: Payload | null; update_sources: { name: string } | null; update_changes: Chg[]; update_notes: string[] | null }
 
 export default async function Inbox({ searchParams }: { searchParams: Promise<{ state?: string; q?: string; page?: string; error?: string; synced?: string }> }) {
   const { state = 'new', q: term = '', page = '1', error, synced } = await searchParams
@@ -29,7 +29,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const rf = (st?.value ?? null) as { started_at?: string; finished_at?: string | null; summary?: string | null } | null
   const running = !!rf?.started_at && !rf.finished_at && Date.now() - new Date(rf.started_at).getTime() < 5 * 60 * 1000
   const { data: auto } = await sb.from('source_sync_logs').select('started_at').eq('trigger', 'schedule').order('started_at', { ascending: false }).limit(1)
-  let q = sb.from('update_records').select('id, title, classification, severity, release_date, description, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_payload, update_sources(name), update_changes(id, detected_at, new_modified_at, summary, changes)', { count: 'exact' })
+  let q = sb.from('update_records').select('id, title, classification, severity, release_date, description, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_payload, update_sources(name), update_changes(id, detected_at, new_modified_at, summary, changes), update_notes', { count: 'exact' })
     .order('release_date', { ascending: false, nullsFirst: false }).range((p - 1) * PAGE, p * PAGE - 1)
   if (state !== 'all') q = q.eq('review_state', state)
   const clean = term.replace(/[%,()_\\]/g, ' ').trim()
@@ -73,6 +73,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
           const topics = [...(u.source_payload?.categories ?? []), ...(u.source_payload?.services ?? [])].filter(t => t !== 'Message Center')
           const chg = [...(u.update_changes ?? [])].sort((a, b) => b.detected_at.localeCompare(a.detected_at))
           const latest = chg[0]
+          const notes = u.update_notes ?? []
           const info: [string, string][] = [
             ['Source', u.update_sources?.name ?? 'Manual'], ['Published', u.release_date ?? '–'], ['Type', u.classification], ['Severity', u.severity],
             ['Action required by', u.source_payload?.actionRequiredBy ? dt(u.source_payload.actionRequiredBy) : '–'],
@@ -84,7 +85,8 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                 <input type="checkbox" name="id" value={u.id} form="exportForm" aria-label={'Select ' + u.title} className="mt-1 h-4 w-4 shrink-0 accent-ms" />
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">{u.title}{u.source_changed && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Updated by Microsoft</span>}</div>
-                  {u.source_changed && latest && <div className="mt-1 text-xs text-amber-800">{latest.summary}</div>}
+                  {notes[0] ? <div className="mt-1 line-clamp-1 text-xs font-medium text-amber-800">{notes[0]}</div>
+                    : u.source_changed && latest && <div className="mt-1 text-xs text-amber-800">{latest.summary}</div>}
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                     <span>{u.release_date ?? 'no date'}</span><span>·</span><span>{u.update_sources?.name ?? 'Manual'}</span>
                     {topics.slice(0, 3).map(t => <span key={t} className="rounded-full bg-blue-50 px-2 py-0.5 text-ms">{t}</span>)}
@@ -98,9 +100,13 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
               </summary>
               <div className="mt-4 grid gap-5 border-t pt-4 text-sm lg:grid-cols-3">
                 <div className="lg:col-span-2">
-                  {u.source_changed && chg.length === 0 && (
+                  {notes.length > 0 && (
                     <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-                      <b>Microsoft updated this message</b> on {dt(u.source_modified_at)}. Change tracking was not active yet, so the old text was not saved and we cannot show what changed. The next change will be shown here in detail.
+                      {notes.map((n, i) => <p key={i} className={i ? 'mt-1' : ''}>{n}</p>)}
+                    </div>)}
+                  {u.source_changed && chg.length === 0 && notes.length === 0 && (
+                    <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                      <b>Microsoft updated this message</b> on {dt(u.source_modified_at)}. No difference in the text was recorded. Open the full details to read the current text and its version history.
                     </div>)}
                   {chg.length > 0 && (
                     <div className={'mb-4 rounded-lg border p-4 ' + (u.source_changed ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-slate-50')}>
@@ -123,6 +129,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                   {u.description ? <p className="whitespace-pre-line leading-relaxed text-slate-700">{u.description}</p> : <p className="text-slate-500">This source did not include any text.</p>}
                   {topics.length > 3 && <div className="mt-3 flex flex-wrap gap-1.5">{topics.map(t => <span key={t} className="rounded-full bg-blue-50 px-2 py-0.5 text-xs text-ms">{t}</span>)}</div>}
                   <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <a href={'/inbox/' + u.id} className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700">Full details</a>
                     <StateButtons id={u.id} review={u.review_state} back={state} />
                     <a href={'/api/export?id=' + u.id} className="inline-flex items-center gap-1 rounded-md border border-ms px-2.5 py-1.5 text-xs font-semibold text-ms hover:bg-blue-50"><Mail size={12} />Outlook</a>
                   </div>
