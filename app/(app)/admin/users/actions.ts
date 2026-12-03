@@ -37,9 +37,9 @@ export async function inviteUser(fd: FormData) {
   if (!role) back({ error: 'Choose a role.' })
   const { data, error } = await a.auth.admin.inviteUserByEmail(email)
   if (error || !data.user) back({ error: error?.message ?? 'The invitation could not be sent.' })
-  const { error: e2 } = await a.from('profiles').upsert({ id: data!.user.id, org_id: orgId, role_id: role!.id, email }, { onConflict: 'id' })
+  const { error: e2 } = await a.from('profiles').upsert({ id: data!.user!.id, org_id: orgId, role_id: role!.id, email }, { onConflict: 'id' })
   if (e2) back({ error: e2.message })
-  await log(orgId, user.id, 'user.invited', data!.user.id, { email, role: role!.name })
+  await log(orgId, user.id, 'user.invited', data!.user!.id, { email, role: role!.name })
   revalidatePath('/admin/users')
   back({ ok: `Invitation sent to ${email}.` })
 }
