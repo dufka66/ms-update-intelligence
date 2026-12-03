@@ -12,7 +12,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const role = (profile?.roles as unknown as { name: string } | null)?.name
   return (
     <div className="grid min-h-screen grid-cols-[220px_1fr]">
-      <Sidebar signOut={signOut} />
+      <Sidebar signOut={signOut} isAdmin={role === 'administrator'} />
       <div className="min-w-0">
         <header className="flex items-center justify-between border-b bg-white px-7 py-3">
           <PageTitle />
