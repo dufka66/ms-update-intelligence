@@ -3,6 +3,7 @@ import Markdown from 'react-markdown'
 import { createClient } from '@/lib/supabase/server'
 import StateButtons from '@/app/_components/StateButtons'
 import { lineDiff } from '@/lib/diff'
+import { normalizeMd } from '@/lib/markdown'
 import { ArrowLeft, Mail } from 'lucide-react'
 
 type Rev = { to_state: string; created_at: string; user: { email: string; display_name: string | null } | null }
@@ -80,7 +81,7 @@ export default async function Detail({ params, searchParams }: { params: Promise
         <section className="rounded-xl border bg-white p-5 shadow-sm lg:col-span-2">
           <h3 className="mb-3 text-sm font-semibold">Message</h3>
           {u.body_markdown
-            ? <div className="text-sm text-slate-700"><Markdown components={MD}>{u.body_markdown}</Markdown></div>
+            ? <div className="text-sm text-slate-700"><Markdown components={MD}>{normalizeMd(u.body_markdown)}</Markdown></div>
             : <>{u.description && <p className="whitespace-pre-line text-sm text-slate-700">{u.description}</p>}
                 <p className="mt-3 text-xs text-slate-500">The full text and screenshots are fetched during the next refresh.</p></>}
         </section>

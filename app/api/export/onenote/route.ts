@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
-import { sortGroups, MULTI } from '@/lib/groups'
+import { sortGroups, MULTI, MINOR } from '@/lib/groups'
+import { normalizeMd } from '@/lib/markdown'
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const UUID = /^[0-9a-f-]{36}$/i
@@ -7,17 +8,24 @@ const BLANK = '<p>&nbsp;</p>'
 type Item = { title: string; description: string | null; body_markdown: string | null; release_date: string | null; service_group: string | null
   update_notes: string[] | null; source_payload: { categories?: string[]; services?: string[] } | null }
 
-// Message text (Markdown from the archive) to simple HTML. Everything is escaped first, only screenshots from
-// Microsoft's support site and https links are turned back into elements.
-function bodyHtml(md: string): string {
-  const inline = (s: string) => esc(s)
-    .replace(/!\[([^\]]*)\]\((https:\/\/support\.microsoft\.com\/[^)\s]+)\)/g, (_m, alt: string, url: string) => `<img src="${url}" alt="${alt || 'Screenshot'}" />`)
-    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, (_m, text: string, url: string) => `<a href="${url}">${text}</a>`)
+// One line of Markdown to HTML. Everything is escaped first. Only screenshots from Microsoft's support site and https links
+// become elements, and they are set aside while bold and italic are applied, so image addresses are never touched.
+function inline(s: string): string {
+  const slots: string[] = []
+  const keep = (html: string) => `\u0000${slots.push(html) - 1}\u0000`
+  const t = esc(s)
+    .replace(/!\[([^\]]*)\]\((https:\/\/support\.microsoft\.com\/[^)\s]+)\)/g, (_m, alt: string, url: string) => keep(`<img src="${url}" alt="${alt || 'Screenshot'}" />`))
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, (_m, text: string, url: string) => keep(`<a href="${url}">${text}</a>`))
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^\w])_([^_]+)_(?!\w)/g, '$1<i>$2</i>')
+  return t.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => slots[Number(i)])
+}
+
+function bodyHtml(md: string): string {
   const out: string[] = []
   let list: string[] = []
   const flush = () => { if (list.length) { out.push('<ul>' + list.map(l => `<li>${l}</li>`).join('') + '</ul>'); list = [] } }
-  for (const raw of md.slice(0, 8000).split('\n')) {
+  for (const raw of normalizeMd(md).slice(0, 8000).split('\n')) {
     const line = raw.trim()
     if (!line) { flush(); continue }
     const li = line.match(/^[-*]\s+(.*)$/)
@@ -30,8 +38,14 @@ function bodyHtml(md: string): string {
   return out.join('')
 }
 
+const split = (title: string) => {
+  const m = title.match(/^(MC\d+):?\s*(.*)$/)
+  return m ? `<b>${esc(m[1])}</b>${m[2] ? ' - ' + esc(m[2]) : ''}` : `<b>${esc(title)}</b>`
+}
+
 // Formatted text for pasting into OneNote: one heading per service, then one block per message, with a blank line
 // after every message and every section and a "Group:" line that says where the message belongs.
+// The minor cards only get their number and title.
 export async function GET(req: Request) {
   const sb = await createClient()
   const { data: { user } } = await sb.auth.getUser()
@@ -48,13 +62,11 @@ export async function GET(req: Request) {
   items.forEach(i => { const g = i.service_group ?? 'Others'; byGroup.set(g, [...(byGroup.get(g) ?? []), i]) })
 
   const block = (g: string, i: Item) => {
-    const m = i.title.match(/^(MC\d+):?\s*(.*)$/)
-    const head = m ? `<b>${esc(m[1])}</b>${m[2] ? ' - ' + esc(m[2]) : ''}` : `<b>${esc(i.title)}</b>`
     const services = [...(i.source_payload?.categories ?? []), ...(i.source_payload?.services ?? [])].map(s => s.trim()).filter(s => s && s !== 'Message Center')
     const text = i.body_markdown
       ? bodyHtml(i.body_markdown)
       : i.description ? `<p>${esc(i.description.slice(0, 1500)).replace(/\r?\n/g, '<br>')}</p>` : ''
-    return `<p>${head}</p>`
+    return `<p>${split(i.title)}</p>`
       + (i.update_notes ?? []).map(n => `<p><i>${esc(n)}</i></p>`).join('')
       + text
       + (g === MULTI && services.length ? `<p><i>Services: ${esc(services.join(', '))}</i></p>` : '')
@@ -62,6 +74,7 @@ export async function GET(req: Request) {
       + BLANK
   }
   const html = `<h1>Microsoft Message Center - Update ${date} vanuit Team Workplace</h1>${BLANK}`
-    + sortGroups([...byGroup.keys()]).map(g => `<h2>${esc(g)}</h2>` + (byGroup.get(g) ?? []).map(i => block(g, i)).join('') + BLANK).join('')
+    + sortGroups([...byGroup.keys()]).map(g => `<h2>${esc(g)}</h2>`
+      + (byGroup.get(g) ?? []).map(i => (g === MINOR ? `<p>${split(i.title)}</p>` : block(g, i))).join('') + BLANK).join('')
   return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
 }

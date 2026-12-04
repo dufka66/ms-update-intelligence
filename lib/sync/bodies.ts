@@ -1,6 +1,7 @@
 import TurndownService from 'turndown'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { groupFor } from '@/lib/groups'
+import { normalizeMd } from '@/lib/markdown'
 
 const td = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-', codeBlockStyle: 'fenced' })
 td.remove((node: HTMLElement) => ['SCRIPT', 'STYLE', 'NAV', 'FOOTER', 'HEADER', 'NOSCRIPT', 'SVG'].includes(node.nodeName))
@@ -13,7 +14,7 @@ const allowed = (u: string | null): u is string => { try { const x = new URL(u ?
 export function parseDetail(html: string): { body: string; notes: string[] } | null {
   const md = td.turndown(html)
   const m = md.match(/#{2,4}\s*More information\s*\n([\s\S]*?)\n#{2,4}\s*(?:Discussion|Version history)\b/i)
-  const body = m?.[1]?.trim()
+  const body = m?.[1] ? normalizeMd(m[1]).trim() : undefined
   if (!body) return null
   const notes: string[] = []
   for (const line of lines(body).slice(0, 10)) {
@@ -44,7 +45,7 @@ async function one(sb: SupabaseClient, orgId: string, r: Row): Promise<boolean> 
 
   const { data: prev } = await sb.from('update_versions').select('version_no, body_markdown').eq('update_id', r.id).order('version_no', { ascending: false }).limit(1)
   const last = prev?.[0] as { version_no: number; body_markdown: string } | undefined
-  if (!last || last.body_markdown.trim() !== p.body.trim()) {
+  if (!last || normalizeMd(last.body_markdown).trim() !== p.body.trim()) {
     await sb.from('update_versions').insert({ org_id: orgId, update_id: r.id, version_no: (last?.version_no ?? 0) + 1, source_modified_at: r.source_modified_at, title: r.title, body_markdown: p.body })
     if (last) {
       const had = new Set(lines(last.body_markdown)), has = new Set(lines(p.body))
