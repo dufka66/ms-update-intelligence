@@ -1,5 +1,6 @@
 import TurndownService from 'turndown'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { groupFor } from '@/lib/groups'
 
 const td = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-', codeBlockStyle: 'fenced' })
 td.remove((node: HTMLElement) => ['SCRIPT', 'STYLE', 'NAV', 'FOOTER', 'HEADER', 'NOSCRIPT', 'SVG'].includes(node.nodeName))
@@ -22,7 +23,8 @@ export function parseDetail(html: string): { body: string; notes: string[] } | n
   return { body, notes }
 }
 
-type Row = { id: string; title: string; source_url: string | null; source_modified_at: string | null; update_notes: string[] | null }
+type Payload = { categories?: string[]; services?: string[] }
+type Row = { id: string; title: string; source_url: string | null; source_modified_at: string | null; update_notes: string[] | null; classification: string; source_payload: Payload | null }
 type Change = { field: string; added?: string[]; removed?: string[] }
 
 async function one(sb: SupabaseClient, orgId: string, r: Row): Promise<boolean> {
@@ -55,13 +57,16 @@ async function one(sb: SupabaseClient, orgId: string, r: Row): Promise<boolean> 
         changes, old_modified_at: null, new_modified_at: r.source_modified_at })
     }
   }
-  await sb.from('update_records').update({ body_markdown: p.body, update_notes: p.notes, body_fetched_at: new Date().toISOString() }).eq('id', r.id)
+  const { data: hist } = await sb.from('update_changes').select('changes').eq('update_id', r.id)
+  const group = groupFor({ categories: r.source_payload?.categories, services: r.source_payload?.services, classification: r.classification, notes: p.notes,
+    changes: ((hist ?? []) as { changes: Change[] }[]).flatMap(h => h.changes ?? []) })
+  await sb.from('update_records').update({ body_markdown: p.body, update_notes: p.notes, body_fetched_at: new Date().toISOString(), service_group: group }).eq('id', r.id)
   return true
 }
 
 // Fetches the full text of messages that are new or were changed by Microsoft, newest first, until the time budget is used.
 export async function enrichBodies(sb: SupabaseClient, orgId: string, deadline: number): Promise<number> {
-  const { data } = await sb.from('update_records').select('id, title, source_url, source_modified_at, update_notes')
+  const { data } = await sb.from('update_records').select('id, title, source_url, source_modified_at, update_notes, classification, source_payload')
     .eq('org_id', orgId).like('external_id', 'mca:MC%').is('body_fetched_at', null).order('release_date', { ascending: false, nullsFirst: false }).limit(80)
   const rows = (data ?? []) as Row[]
   let n = 0
@@ -70,4 +75,15 @@ export async function enrichBodies(sb: SupabaseClient, orgId: string, deadline: 
     n += res.filter(Boolean).length
   }
   return n
+}
+
+// Gives every message that has no group yet one, based on its services (new messages and non-archive sources).
+export async function fillGroups(sb: SupabaseClient, orgId: string): Promise<void> {
+  const { data } = await sb.from('update_records').select('id, classification, source_payload, update_notes').eq('org_id', orgId).is('service_group', null).limit(500)
+  const byGroup = new Map<string, string[]>()
+  for (const r of (data ?? []) as { id: string; classification: string; source_payload: Payload | null; update_notes: string[] | null }[]) {
+    const g = groupFor({ categories: r.source_payload?.categories, services: r.source_payload?.services, classification: r.classification, notes: r.update_notes ?? [] })
+    byGroup.set(g, [...(byGroup.get(g) ?? []), r.id])
+  }
+  for (const [g, ids] of byGroup) await sb.from('update_records').update({ service_group: g }).in('id', ids)
 }

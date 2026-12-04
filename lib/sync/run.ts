@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { admin } from '@/lib/supabase/admin'
-import { enrichBodies } from './bodies'
+import { enrichBodies, fillGroups } from './bodies'
 
 type Row = {
   external_id: string; title: string; classification: string; severity: string
@@ -247,6 +247,7 @@ export async function runSync(trigger: 'schedule' | 'manual', orgId?: string) {
         const rows = s.kind === 'msrc' ? await fetchMsrc() : s.kind === 'graph_service_comms' ? await fetchMessageCenter() : await fetchArchive()
         const r = await upsert(sb, s.org_id, s.id, rows, s.kind !== 'other'); seen = rows.length; created = r.created; changed = r.changed
         if (s.kind === 'other') await enrichBodies(sb, s.org_id, t0 + 30000)
+        await fillGroups(sb, s.org_id)
       }
       await sb.from('update_sources').update({ last_success_at: new Date().toISOString(), status: 'verified', last_error: null }).eq('id', s.id)
       if (log) await sb.from('source_sync_logs').update({ status: 'success', finished_at: new Date().toISOString(), records_seen: seen, records_created: created, records_updated: changed }).eq('id', log.id)
