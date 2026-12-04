@@ -3,17 +3,42 @@ import { sortGroups, MULTI } from '@/lib/groups'
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const UUID = /^[0-9a-f-]{36}$/i
-type Item = { title: string; description: string | null; release_date: string | null; service_group: string | null; update_notes: string[] | null
-  source_payload: { categories?: string[]; services?: string[] } | null }
+const BLANK = '<p>&nbsp;</p>'
+type Item = { title: string; description: string | null; body_markdown: string | null; release_date: string | null; service_group: string | null
+  update_notes: string[] | null; source_payload: { categories?: string[]; services?: string[] } | null }
 
-// Formatted text for pasting into OneNote: one heading per service, then one block per message.
+// Message text (Markdown from the archive) to simple HTML. Everything is escaped first, only screenshots from
+// Microsoft's support site and https links are turned back into elements.
+function bodyHtml(md: string): string {
+  const inline = (s: string) => esc(s)
+    .replace(/!\[([^\]]*)\]\((https:\/\/support\.microsoft\.com\/[^)\s]+)\)/g, (_m, alt: string, url: string) => `<img src="${url}" alt="${alt || 'Screenshot'}" />`)
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, (_m, text: string, url: string) => `<a href="${url}">${text}</a>`)
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+  const out: string[] = []
+  let list: string[] = []
+  const flush = () => { if (list.length) { out.push('<ul>' + list.map(l => `<li>${l}</li>`).join('') + '</ul>'); list = [] } }
+  for (const raw of md.slice(0, 8000).split('\n')) {
+    const line = raw.trim()
+    if (!line) { flush(); continue }
+    const li = line.match(/^[-*]\s+(.*)$/)
+    if (li) { list.push(inline(li[1])); continue }
+    flush()
+    const h = line.match(/^#{1,6}\s+(.*)$/)
+    out.push(h ? `<p><b>${inline(h[1])}</b></p>` : `<p>${inline(line)}</p>`)
+  }
+  flush()
+  return out.join('')
+}
+
+// Formatted text for pasting into OneNote: one heading per service, then one block per message, with a blank line
+// after every message and every section and a "Group:" line that says where the message belongs.
 export async function GET(req: Request) {
   const sb = await createClient()
   const { data: { user } } = await sb.auth.getUser()
   if (!user) return new Response('Unauthorized', { status: 401 })
   const ids = [...new Set(new URL(req.url).searchParams.getAll('id'))].filter(i => UUID.test(i)).slice(0, 100)
   if (!ids.length) return new Response('Select at least one message.', { status: 400 })
-  const { data } = await sb.from('update_records').select('title, description, release_date, service_group, update_notes, source_payload')
+  const { data } = await sb.from('update_records').select('title, description, body_markdown, release_date, service_group, update_notes, source_payload')
     .in('id', ids).order('release_date', { ascending: false, nullsFirst: false })
   const items = (data ?? []) as Item[]
   if (!items.length) return new Response('Not found', { status: 404 })
@@ -26,12 +51,17 @@ export async function GET(req: Request) {
     const m = i.title.match(/^(MC\d+):?\s*(.*)$/)
     const head = m ? `<b>${esc(m[1])}</b>${m[2] ? ' - ' + esc(m[2]) : ''}` : `<b>${esc(i.title)}</b>`
     const services = [...(i.source_payload?.categories ?? []), ...(i.source_payload?.services ?? [])].map(s => s.trim()).filter(s => s && s !== 'Message Center')
+    const text = i.body_markdown
+      ? bodyHtml(i.body_markdown)
+      : i.description ? `<p>${esc(i.description.slice(0, 1500)).replace(/\r?\n/g, '<br>')}</p>` : ''
     return `<p>${head}</p>`
-      + (g === MULTI && services.length ? `<p><i>Services: ${esc(services.join(', '))}</i></p>` : '')
       + (i.update_notes ?? []).map(n => `<p><i>${esc(n)}</i></p>`).join('')
-      + (i.description ? `<p>${esc(i.description.slice(0, 1500)).replace(/\r?\n/g, '<br>')}</p>` : '')
+      + text
+      + (g === MULTI && services.length ? `<p><i>Services: ${esc(services.join(', '))}</i></p>` : '')
+      + `<p><b>Group:</b> ${esc(g)}</p>`
+      + BLANK
   }
-  const html = `<h1>Microsoft Message Center - Update ${date} vanuit Team Workplace</h1>`
-    + sortGroups([...byGroup.keys()]).map(g => `<h2>${esc(g)}</h2>` + (byGroup.get(g) ?? []).map(i => block(g, i)).join('')).join('')
+  const html = `<h1>Microsoft Message Center - Update ${date} vanuit Team Workplace</h1>${BLANK}`
+    + sortGroups([...byGroup.keys()]).map(g => `<h2>${esc(g)}</h2>` + (byGroup.get(g) ?? []).map(i => block(g, i)).join('') + BLANK).join('')
   return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
 }
