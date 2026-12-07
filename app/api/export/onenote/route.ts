@@ -45,7 +45,7 @@ const split = (title: string) => {
 
 // Formatted text for pasting into OneNote: one heading per service, then one block per message, with a blank line
 // after every message and every section and a "Group:" line that says where the message belongs.
-// The minor cards only get their number and title.
+// The minor cards only get their number, title and update note, and no ToSend line.
 export async function GET(req: Request) {
   const sb = await createClient()
   const { data: { user } } = await sb.auth.getUser()
@@ -71,10 +71,16 @@ export async function GET(req: Request) {
       + text
       + (g === MULTI && services.length ? `<p><i>Services: ${esc(services.join(', '))}</i></p>` : '')
       + `<p><b>Group:</b> ${esc(g)}</p>`
+      + '<p><b>-ToSend</b>&nbsp;</p>'
       + BLANK
+  }
+  // Minor cards: number, title and only the update note(s), so it is clear what was updated.
+  const minor = (i: Item) => {
+    const notes = (i.update_notes ?? []).map(n => `<p><i>${esc(n)}</i></p>`).join('')
+    return `<p>${split(i.title)}</p>` + notes + (notes ? BLANK : '')
   }
   const html = `<h1>Microsoft Message Center - Update ${date} vanuit Team Workplace</h1>${BLANK}`
     + sortGroups([...byGroup.keys()]).map(g => `<h2>${esc(g)}</h2>`
-      + (byGroup.get(g) ?? []).map(i => (g === MINOR ? `<p>${split(i.title)}</p>` : block(g, i))).join('') + BLANK).join('')
+      + (byGroup.get(g) ?? []).map(i => (g === MINOR ? minor(i) : block(g, i))).join('') + BLANK).join('')
   return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
 }
