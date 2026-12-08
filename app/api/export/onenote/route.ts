@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
-import { sortGroups, MULTI, MINOR } from '@/lib/groups'
+import { sortGroups, toSend, MULTI, MINOR } from '@/lib/groups'
 import { normalizeMd } from '@/lib/markdown'
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -45,7 +45,7 @@ const split = (title: string) => {
 
 // Formatted text for pasting into OneNote: one heading per service, then one block per message, with a blank line
 // after every message and every section and a "Group:" line that says where the message belongs.
-// The minor cards only get their number, title and update note, and no ToSend line.
+// The minor cards only get their number, title and update note, and no ToSend line. Dynamics has none either.
 export async function GET(req: Request) {
   const sb = await createClient()
   const { data: { user } } = await sb.auth.getUser()
@@ -71,7 +71,7 @@ export async function GET(req: Request) {
       + text
       + (g === MULTI && services.length ? `<p><i>Services: ${esc(services.join(', '))}</i></p>` : '')
       + `<p><b>Group:</b> ${esc(g)}</p>`
-      + '<p><b>-ToSend</b>&nbsp;</p>'
+      + (toSend(g) === null ? '' : `<p><b>-ToSend</b> ${esc(toSend(g) ?? '')}&nbsp;</p>`)
       + BLANK
   }
   // Minor cards: number, title and only the update note(s), so it is clear what was updated.

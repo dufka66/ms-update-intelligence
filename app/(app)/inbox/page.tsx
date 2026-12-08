@@ -21,10 +21,11 @@ type Item = { id: string; title: string; classification: string; severity: strin
   source_changed: boolean; source_modified_at: string | null; source_retrieved_at: string | null; reviewed_at: string | null
   source_payload: Payload | null; update_sources: { name: string } | null; update_changes: Chg[]; update_notes: string[] | null; update_reviews: Rev[]; service_group: string | null }
 
-export default async function Inbox({ searchParams }: { searchParams: Promise<{ state?: string; q?: string; page?: string; group?: string; view?: string; error?: string; synced?: string }> }) {
-  const { state = 'new', q: term = '', page = '1', group = '', view = 'grouped', error, synced } = await searchParams
+export default async function Inbox({ searchParams }: { searchParams: Promise<{ state?: string; q?: string; page?: string; group?: string; view?: string; sort?: string; error?: string; synced?: string }> }) {
+  const { state = 'new', q: term = '', page = '1', group = '', view = 'grouped', sort = '', error, synced } = await searchParams
   const p = Math.max(1, parseInt(page) || 1)
   const grouped = view !== 'list'
+  const sortDone = sort ? sort === 'done' : state === 'done'
   const sb = await createClient()
   const { data: { user } } = await sb.auth.getUser()
   const { data: prof } = user ? await sb.from('profiles').select('roles(name)').eq('id', user.id).maybeSingle() : { data: null }
@@ -36,7 +37,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const running = !!rf?.started_at && !rf.finished_at && Date.now() - new Date(rf.started_at).getTime() < 5 * 60 * 1000
   const { data: auto } = await sb.from('source_sync_logs').select('started_at').eq('trigger', 'schedule').order('started_at', { ascending: false }).limit(1)
   let q = sb.from('update_records').select('id, title, service_group, classification, severity, release_date, description, review_state, source_changed, source_modified_at, source_retrieved_at, reviewed_at, source_payload, update_sources(name), update_changes(id, detected_at, new_modified_at, summary, changes), update_notes, update_reviews(to_state, created_at, user:profiles(email, display_name))', { count: 'exact' })
-    .order('release_date', { ascending: false, nullsFirst: false }).range(grouped ? 0 : (p - 1) * PAGE, grouped ? 399 : p * PAGE - 1)
+    .order(sortDone ? 'reviewed_at' : 'release_date', { ascending: false, nullsFirst: false }).order('release_date', { ascending: false, nullsFirst: false }).range(grouped ? 0 : (p - 1) * PAGE, grouped ? 399 : p * PAGE - 1)
   if (state !== 'all') q = q.eq('review_state', state)
   if (group) q = q.eq('service_group', group)
   const clean = term.replace(/[%,()_\\]/g, ' ').trim()
@@ -55,10 +56,10 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const byGroup = new Map<string, Item[]>()
   items.forEach(i => { const g = i.service_group ?? 'Others'; byGroup.set(g, [...(byGroup.get(g) ?? []), i]) })
   const sections: { name: string | null; items: Item[] }[] = grouped ? sortGroups([...byGroup.keys()]).map(g => ({ name: g, items: byGroup.get(g) ?? [] })) : [{ name: null, items }]
-  const link = (o: Record<string, string>) => '/inbox?' + new URLSearchParams({ state, view, ...(group ? { group } : {}), ...(clean ? { q: clean } : {}), ...o }).toString()
+  const link = (o: Record<string, string>) => '/inbox?' + new URLSearchParams({ state, view, ...(sort ? { sort } : {}), ...(group ? { group } : {}), ...(clean ? { q: clean } : {}), ...o }).toString()
   const chip = (on: boolean) => 'rounded-full border px-3 py-1 ' + (on ? 'border-ms bg-ms text-white' : 'bg-white hover:bg-blue-50')
   const pages = Math.max(1, Math.ceil((count ?? 0) / PAGE))
-  const href = (n: number) => '/inbox?' + new URLSearchParams({ state, page: String(n), view, ...(group ? { group } : {}), ...(clean ? { q: clean } : {}) }).toString()
+  const href = (n: number) => '/inbox?' + new URLSearchParams({ state, page: String(n), view, ...(sort ? { sort } : {}), ...(group ? { group } : {}), ...(clean ? { q: clean } : {}) }).toString()
   const dt = (s: string | null) => (s ? new Date(s).toLocaleString() : '–')
   const nice = (s: string) => s.replace(/\bcisa_kev\b/g, 'Exploited CVEs').replace(/\bgraph_service_comms\b/g, 'Message Center (Graph)').replace(/\bmsrc\b/g, 'Security updates').replace(/\bother\b/g, 'Message Center archive')
 
@@ -143,7 +144,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
         </nav>
         <div className="flex gap-2">
           <form className="relative" action="/inbox">
-            <input type="hidden" name="state" value={state} /><input type="hidden" name="view" value={view} />{group && <input type="hidden" name="group" value={group} />}
+            <input type="hidden" name="state" value={state} /><input type="hidden" name="view" value={view} />{group && <input type="hidden" name="group" value={group} />}{sort && <input type="hidden" name="sort" value={sort} />}
             <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
             <input name="q" defaultValue={clean} placeholder="Search MC number or title" className="w-64 rounded-md border bg-white py-1.5 pl-8 pr-2 text-sm" />
           </form>
@@ -168,6 +169,9 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
         <div className="flex gap-1 rounded-lg border bg-white p-1 text-xs shadow-sm">
           <a href={link({ view: 'grouped' })} className={'rounded-md px-2.5 py-1 ' + (grouped ? 'bg-ms text-white' : 'hover:bg-blue-50')}>Grouped</a>
           <a href={link({ view: 'list' })} className={'rounded-md px-2.5 py-1 ' + (!grouped ? 'bg-ms text-white' : 'hover:bg-blue-50')}>List</a>
+          <span className="mx-1 self-center text-slate-300">|</span>
+          <a href={link({ sort: 'release' })} className={'rounded-md px-2.5 py-1 ' + (!sortDone ? 'bg-ms text-white' : 'hover:bg-blue-50')}>Release date</a>
+          <a href={link({ sort: 'done' })} className={'rounded-md px-2.5 py-1 ' + (sortDone ? 'bg-ms text-white' : 'hover:bg-blue-50')}>Done date</a>
         </div>
       </div>
 
