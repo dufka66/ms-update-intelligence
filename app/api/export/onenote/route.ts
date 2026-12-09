@@ -71,7 +71,7 @@ export async function GET(req: Request) {
       + text
       + (g === MULTI && services.length ? `<p><i>Services: ${esc(services.join(', '))}</i></p>` : '')
       + `<p><b>Group:</b> ${esc(g)}</p>`
-      + (toSend(g) === null ? '' : `<p><b>-ToSend</b> ${esc(toSend(g) ?? '')}&nbsp;</p>`)
+      + (toSend(g) === null ? '' : `<p><b>-ToSend ${esc(toSend(g) ?? '')}</b>&nbsp;</p>`)
       + BLANK
   }
   // Minor cards: number, title and only the update note(s), so it is clear what was updated.
