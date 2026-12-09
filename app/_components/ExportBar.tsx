@@ -46,7 +46,6 @@ export default function ExportBar({ state, canMark }: { state: string; canMark: 
         </>}
         {msg && <span className="text-xs text-slate-500">{msg}</span>}
         <button type="button" onClick={copyOneNote} disabled={n === 0} className={btn + ' border border-violet-300 text-violet-800 hover:bg-violet-50'}>Copy for OneNote</button>
-        <button type="submit" formAction="/api/export/claude" disabled={n === 0} className={btn + ' border border-emerald-300 text-emerald-800 hover:bg-emerald-50'}>Download for Claude</button>
         <button type="submit" disabled={n === 0} className={btn + ' bg-ms text-white hover:bg-blue-800'}>Export selected to Outlook</button>
       </div>
     </form>
